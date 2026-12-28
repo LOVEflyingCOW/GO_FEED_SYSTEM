@@ -208,12 +208,18 @@ func (h *AccountHandler) Refresh(c *gin.Context) {
 		apierror.AbortWithError(c, apierror.ErrValidation)
 		return
 	}
-	token, refreshToken, err := h.accountService.Refresh(c.Request.Context(), req.RefreshToken)
+	token, refreshToken, acc, err := h.accountService.Refresh(c.Request.Context(), req.RefreshToken)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, LoginResponse{Token: token, RefreshToken: refreshToken})
+	c.JSON(http.StatusOK, LoginResponse{
+		Token:        token,
+		RefreshToken: refreshToken,
+		AccountID:    acc.ID,
+		Username:     acc.Username,
+		Role:         acc.Role,
+	})
 }
 
 // UploadAvatar 上传头像
@@ -226,6 +232,10 @@ func (h *AccountHandler) UploadAvatar(c *gin.Context) {
 
 	file, err := c.FormFile("avatar")
 	if err != nil {
+		if middleware.IsBodyTooLarge(err) {
+			apierror.AbortWithError(c, apierror.ErrFileTooLarge)
+			return
+		}
 		apierror.AbortWithError(c, apierror.ErrValidation)
 		return
 	}

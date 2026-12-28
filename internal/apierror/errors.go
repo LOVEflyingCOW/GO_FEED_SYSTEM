@@ -26,6 +26,25 @@ var (
 	ErrInternalServer             = errors.New("internal server error")
 	ErrSystemBusy                 = errors.New("system busy, please retry")
 	ErrAccessDenied               = errors.New("access denied")
+	// 登录失败统一返回这一条，不区分“账号不存在”和“密码错误”，避免被用来枚举用户名
+	ErrInvalidCredentials         = errors.New("invalid username or password")
+	ErrPasswordTooShort           = errors.New("password must be at least 8 characters")
+	ErrPasswordTooLong            = errors.New("password must be at most 72 bytes")
+	ErrUsernameRequired           = errors.New("username is required")
+	ErrUsernameInvalid            = errors.New("username must be 3-32 letters, digits, _ or -")
+	ErrNoFieldsToUpdate           = errors.New("no fields to update")
+	ErrContentTooLong             = errors.New("content is too long")
+	ErrTooManyAttempts            = errors.New("too many attempts, please retry later")
+)
+
+// 社交与私信相关错误
+var (
+	ErrCannotFollowSelf    = errors.New("cannot follow yourself")
+	ErrTargetAccountNotFound = errors.New("target account not found")
+	ErrNotFollowing        = errors.New("not following this account")
+	ErrCannotMessageSelf   = errors.New("cannot send message to yourself")
+	ErrReceiverNotFound    = errors.New("receiver not found")
+	ErrReplyVideoMismatch  = errors.New("reply target belongs to another video")
 )
 
 // 视频相关错误
@@ -87,9 +106,15 @@ func ClassifyHTTPStatus(err error) int {
 	case err == nil:
 		return http.StatusOK
 	case errors.Is(err, ErrUnauthorized), errors.Is(err, ErrInvalidToken),
+		errors.Is(err, ErrInvalidCredentials),
 		errors.Is(err, ErrAuthorizationHeaderMissing), errors.Is(err, ErrInvalidAuthorizationFormat):
 		return http.StatusUnauthorized
 	case errors.Is(err, ErrValidation), errors.Is(err, ErrInvalidPassword),
+		errors.Is(err, ErrPasswordTooShort), errors.Is(err, ErrPasswordTooLong),
+		errors.Is(err, ErrUsernameRequired), errors.Is(err, ErrUsernameInvalid),
+		errors.Is(err, ErrNoFieldsToUpdate), errors.Is(err, ErrContentTooLong),
+		errors.Is(err, ErrCannotFollowSelf), errors.Is(err, ErrCannotMessageSelf),
+		errors.Is(err, ErrReplyVideoMismatch),
 		errors.Is(err, ErrContentRequired), errors.Is(err, ErrTitleRequired),
 		errors.Is(err, ErrVideoFileRequired), errors.Is(err, ErrInvalidID),
 		errors.Is(err, ErrInvalidFileType), errors.Is(err, ErrFileTooLarge),
@@ -108,9 +133,11 @@ func ClassifyHTTPStatus(err error) int {
 		errors.Is(err, ErrReplyToNotFound), errors.Is(err, ErrLikeNotFound),
 		errors.Is(err, ErrAccountNotFound), errors.Is(err, ErrProductNotFound),
 		errors.Is(err, ErrOrderNotFound), errors.Is(err, ErrReportNotFound),
+		errors.Is(err, ErrTargetAccountNotFound), errors.Is(err, ErrReceiverNotFound),
+		errors.Is(err, ErrNotFollowing),
 		errors.Is(err, gorm.ErrRecordNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, ErrSystemBusy):
+	case errors.Is(err, ErrSystemBusy), errors.Is(err, ErrTooManyAttempts):
 		return http.StatusTooManyRequests
 	default:
 		return http.StatusInternalServerError

@@ -2,6 +2,7 @@ package message
 
 import (
 	"context"
+	"sort"
 
 	"gorm.io/gorm"
 )
@@ -46,36 +47,68 @@ func (mr *MessageRepository) GetMessages(ctx context.Context, senderID, receiver
 	return messages, total, nil
 }
 
+// GetConversations 返回账号的私信会话，按最近一条消息倒序。
+// 分两步查询：先按对话对方聚合出最后一条消息的 ID 和未读数，再回表取这条消息的时间和内容。
+// 聚合查询里只出现分组表达式和聚合函数，MySQL 8 默认的 only_full_group_by 下也能执行。
+// @提及产生的视频消息不进入会话列表，它们有自己的列表和未读数。
 func (mr *MessageRepository) GetConversations(ctx context.Context, accountID uint) ([]Conversation, error) {
-	rows, err := mr.db.WithContext(ctx).Raw(`
-		SELECT 
-			CASE WHEN m.from_id = ? THEN m.to_id ELSE m.from_id END as user_id,
-			MAX(m.created_at) as updated_at,
-			(SELECT content FROM messages m2 WHERE 
-				(m2.from_id = m.from_id AND m2.to_id = m.to_id) OR (m2.from_id = m.to_id AND m2.to_id = m.from_id)
-				ORDER BY m2.created_at DESC LIMIT 1) as last_message,
-			COALESCE((SELECT COUNT(*) FROM messages m3 
-				WHERE m3.to_id = ? AND m3.from_id = CASE WHEN m.from_id = ? THEN m.to_id ELSE m.from_id END AND m3.is_read = false), 0) as unread_count
-		FROM messages m
-		WHERE m.from_id = ? OR m.to_id = ?
-		GROUP BY user_id
-		ORDER BY updated_at DESC
-	`, accountID, accountID, accountID, accountID, accountID).Rows()
+	var rows []struct {
+		PeerID      uint
+		LastID      uint
+		UnreadCount int64
+	}
+	err := mr.db.WithContext(ctx).Model(&Message{}).
+		Select("CASE WHEN from_id = ? THEN to_id ELSE from_id END AS peer_id, "+
+			"MAX(id) AS last_id, "+
+			"SUM(CASE WHEN to_id = ? AND is_read = ? THEN 1 ELSE 0 END) AS unread_count",
+			accountID, accountID, false).
+		Where("(from_id = ? OR to_id = ?) AND type = ?", accountID, accountID, MessageTypeText).
+		Group("peer_id").
+		Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var conversations []Conversation
-	for rows.Next() {
-		var c Conversation
-		err := rows.Scan(&c.UserID, &c.UpdatedAt, &c.LastMessage, &c.UnreadCount)
-		if err != nil {
-			return nil, err
-		}
-		conversations = append(conversations, c)
+	if len(rows) == 0 {
+		return []Conversation{}, nil
 	}
 
+	lastIDs := make([]uint, 0, len(rows))
+	for _, r := range rows {
+		lastIDs = append(lastIDs, r.LastID)
+	}
+	var lasts []Message
+	if err := mr.db.WithContext(ctx).
+		Where("id IN ?", lastIDs).
+		Find(&lasts).Error; err != nil {
+		return nil, err
+	}
+	lastByID := make(map[uint]Message, len(lasts))
+	for _, m := range lasts {
+		lastByID[m.ID] = m
+	}
+
+	conversations := make([]Conversation, 0, len(rows))
+	unreadByPeer := make(map[uint]int64, len(rows))
+	for _, r := range rows {
+		last, ok := lastByID[r.LastID]
+		if !ok {
+			continue
+		}
+		unreadByPeer[r.PeerID] = r.UnreadCount
+		conversations = append(conversations, Conversation{
+			UserID:      r.PeerID,
+			LastMessage: last.Content,
+			UpdatedAt:   last.CreatedAt,
+		})
+	}
+
+	// 按最后一条消息的时间倒序；同一条消息被删除时未读数仍然保留
+	sort.SliceStable(conversations, func(i, j int) bool {
+		return conversations[i].UpdatedAt.After(conversations[j].UpdatedAt)
+	})
+	for i := range conversations {
+		conversations[i].UnreadCount = unreadByPeer[conversations[i].UserID]
+	}
 	return conversations, nil
 }
 

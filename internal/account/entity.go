@@ -13,15 +13,15 @@ type Account struct {
 	Role         string `gorm:"type:varchar(32);default:user" json:"role"`     // 角色：user / admin
 }
 
-// CreateAccountRequest 注册请求参数
+// CreateAccountRequest 注册请求参数。完整的格式规则在 AccountService 里再校验一次
 type CreateAccountRequest struct {
-	Username string `json:"username"` // 用户名
-	Password string `json:"password"` // 密码
+	Username string `json:"username" binding:"required,max=64"` // 用户名
+	Password string `json:"password" binding:"required,max=72"` // 密码
 }
 
 // RenameRequest 修改用户名请求
 type RenameRequest struct {
-	NewUsername string `json:"new_username"` // 新用户名
+	NewUsername string `json:"new_username" binding:"required,max=64"` // 新用户名
 }
 
 // FindByIDRequest 根据用户ID查询请求
@@ -50,14 +50,14 @@ type FindByUsernameResponse struct {
 
 // ChangePasswordRequest 修改密码请求
 type ChangePasswordRequest struct {
-	OldPassword string `json:"old_password"` // 旧密码
-	NewPassword string `json:"new_password"` // 新密码
+	OldPassword string `json:"old_password" binding:"required,max=72"` // 旧密码
+	NewPassword string `json:"new_password" binding:"required,max=72"` // 新密码
 }
 
-// LoginRequest 登录请求
+// LoginRequest 登录请求。密码不设长度上限校验：登录失败一律返回同一个结果，不透露格式规则
 type LoginRequest struct {
-	Username string `json:"username"` // 用户名
-	Password string `json:"password"` // 密码
+	Username string `json:"username" binding:"required,max=64"` // 用户名
+	Password string `json:"password" binding:"required"`         // 密码
 }
 
 // LoginResponse 登录成功返回
@@ -71,14 +71,14 @@ type LoginResponse struct {
 
 // UpdateProfileRequest 更新个人资料请求
 type UpdateProfileRequest struct {
-	Username  string `json:"username,omitempty"` // 用户名（可选）
-	AvatarURL string `json:"avatar_url"`         // 头像地址
-	Bio       string `json:"bio,omitempty"`      // 个人简介（可选）
+	Username  string `json:"username,omitempty" binding:"omitempty,max=64"`  // 用户名（可选）
+	AvatarURL string `json:"avatar_url"`                                    // 头像地址
+	Bio       string `json:"bio,omitempty" binding:"omitempty,max=255"`      // 个人简介（可选）
 }
 
 // RefreshRequest 刷新Token请求
 type RefreshRequest struct {
-	RefreshToken string `json:"refresh_token"` // 刷新凭证
+	RefreshToken string `json:"refresh_token" binding:"required,max=128"` // 刷新凭证
 }
 
 // GetProfileRequest 获取个人主页请求

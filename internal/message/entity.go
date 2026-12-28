@@ -22,8 +22,8 @@ type Message struct {
 }
 
 type SendMessageRequest struct {
-	ReceiverID uint   `json:"receiver_id"`
-	Content    string `json:"content"`
+	ReceiverID uint   `json:"receiver_id" binding:"required"`
+	Content    string `json:"content" binding:"required,max=1000"`
 }
 
 type SendMessageResponse struct {

@@ -3,7 +3,11 @@ package message
 import (
 	"context"
 	"errors"
+	"strings"
+	"unicode/utf8"
+
 	"feedsystem_video_go/internal/account"
+	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/sse"
 
 	"gorm.io/gorm"
@@ -23,19 +27,33 @@ func NewMessageService(messageRepository *MessageRepository, accountRepository *
 	}
 }
 
+// MaxContentLength 是单条私信的字符上限
+const MaxContentLength = 1000
+
+// validateContent 校验私信内容：不能为空白，且不超过长度上限
+func validateContent(content string) error {
+	if strings.TrimSpace(content) == "" {
+		return apierror.ErrContentRequired
+	}
+	if utf8.RuneCountInString(content) > MaxContentLength {
+		return apierror.ErrContentTooLong
+	}
+	return nil
+}
+
 func (ms *MessageService) SendMessage(ctx context.Context, senderID, receiverID uint, content string) (*SendMessageResponse, error) {
-	if content == "" {
-		return nil, errors.New("content is required")
+	if err := validateContent(content); err != nil {
+		return nil, err
 	}
 
 	if senderID == receiverID {
-		return nil, errors.New("cannot send message to yourself")
+		return nil, apierror.ErrCannotMessageSelf
 	}
 
 	_, err := ms.accountRepository.FindByID(ctx, receiverID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.New("receiver not found")
+			return nil, apierror.ErrReceiverNotFound
 		}
 		return nil, err
 	}

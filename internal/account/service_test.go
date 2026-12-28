@@ -327,8 +327,8 @@ func TestLogin_UserNotFound(t *testing.T) {
 	as := NewAccountService(repo, nil, "http://localhost")
 
 	_, _, _, err := as.Login(context.Background(), "nonexistent", "password123")
-	if err == nil {
-		t.Fatal("expected error for non-existent user")
+	if err != apierror.ErrInvalidCredentials {
+		t.Fatalf("expected ErrInvalidCredentials for non-existent user, got %v", err)
 	}
 }
 
@@ -342,8 +342,8 @@ func TestLogin_WrongPassword(t *testing.T) {
 	})
 
 	_, _, _, err := as.Login(context.Background(), "alice", "wrongpassword")
-	if err != apierror.ErrInvalidPassword {
-		t.Fatalf("expected ErrInvalidPassword, got %v", err)
+	if err != apierror.ErrInvalidCredentials {
+		t.Fatalf("expected ErrInvalidCredentials, got %v", err)
 	}
 }
 
@@ -663,7 +663,7 @@ func TestRefresh_NoCache(t *testing.T) {
 	repo := newMockAccountRepo()
 	as := NewAccountService(repo, nil, "http://localhost")
 
-	_, _, err := as.Refresh(context.Background(), "some_refresh_token")
+	_, _, _, err := as.Refresh(context.Background(), "some_refresh_token")
 	if err != apierror.ErrInvalidToken {
 		t.Fatalf("expected ErrInvalidToken when no cache, got %v", err)
 	}

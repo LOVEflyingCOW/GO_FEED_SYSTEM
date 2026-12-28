@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"bytes"
-	"io"
 	"net/http"
 	"regexp"
 
@@ -14,10 +13,17 @@ var (
 	phoneRegex  = regexp.MustCompile(`1[3-9]\d{9}`)
 	emailRegex  = regexp.MustCompile(`[\w.+-]+@[\w-]+\.[\w.-]+`)
 	idCardRegex = regexp.MustCompile(`[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]`)
+
+	// jsonStringToken 匹配 JSON 里的字符串字面量，用来把脱敏限制在字符串值内
+	jsonStringToken = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 )
 
-// DesensitizeMiddleware 对 JSON response body 里的手机号/邮箱/身份证做脱敏。
-// 只对 Content-Type: application/json 生效，且 body 不超过 1MB，避免大响应拖慢。
+// desensitizeMaxBody 是参与脱敏的最大响应体，超过则原样透传，避免大响应占用内存。
+const desensitizeMaxBody = 1 << 20
+
+// DesensitizeMiddleware 对 JSON 响应里的手机号/邮箱/身份证做脱敏。
+// 响应体先缓冲，请求处理结束后只写回一次脱敏后的内容；非 JSON 响应（含 SSE 流式响应）
+// 和超过 1MB 的响应原样透传。
 func DesensitizeMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.GetHeader("X-Desensitize") == "false" {
@@ -25,43 +31,110 @@ func DesensitizeMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		writer := &desensitizeWriter{ResponseWriter: c.Writer, body: &bytes.Buffer{}}
-		c.Writer = writer
+		buf := &bufferedResponseWriter{ResponseWriter: c.Writer}
+		c.Writer = buf
 		c.Next()
 
-		// 只处理 JSON 响应
-		ct := writer.Header().Get("Content-Type")
-		if ct != "" && !bytes.Contains([]byte(ct), []byte("application/json")) {
+		if buf.passedThrough || buf.body.Len() == 0 {
+			return
+		}
+		if !isJSONContentType(buf.Header().Get("Content-Type")) {
+			buf.flushThrough()
 			return
 		}
 
-		data := writer.body.Bytes()
-		if len(data) == 0 || len(data) > 1<<20 {
-			// 空响应或大于 1MB 的跳过，避免拖慢
-			return
-		}
-
-		data = phoneRegex.ReplaceAll(data, []byte("1**********"))
-		data = emailRegex.ReplaceAll(data, []byte("***@***"))
-		data = idCardRegex.ReplaceAll(data, []byte("****************"))
-
-		_, _ = writer.ResponseWriter.Write(data)
+		// 脱敏可能改变长度，交给 net/http 重新计算
+		buf.Header().Del("Content-Length")
+		_, _ = buf.ResponseWriter.Write(maskSensitiveJSON(buf.body.Bytes()))
 	}
 }
 
-// desensitizeWriter 包装 gin.ResponseWriter 以便捕获 body。
-type desensitizeWriter struct {
+func isJSONContentType(contentType string) bool {
+	return bytes.Contains([]byte(contentType), []byte("application/json"))
+}
+
+// maskSensitiveJSON 只脱敏 JSON 的字符串值：数字和键名原样保留，
+// 否则像 1380013800012 这样的数字会被改成带星号的非法 JSON。
+func maskSensitiveJSON(data []byte) []byte {
+	locations := jsonStringToken.FindAllIndex(data, -1)
+	if len(locations) == 0 {
+		return data
+	}
+
+	masked := make([]byte, 0, len(data))
+	last := 0
+	for _, loc := range locations {
+		start, end := loc[0], loc[1]
+		masked = append(masked, data[last:start]...)
+		token := data[start:end]
+		if !isJSONKey(data, end) {
+			token = phoneRegex.ReplaceAll(token, []byte("1**********"))
+			token = emailRegex.ReplaceAll(token, []byte("***@***"))
+			token = idCardRegex.ReplaceAll(token, []byte("******************"))
+		}
+		masked = append(masked, token...)
+		last = end
+	}
+	return append(masked, data[last:]...)
+}
+
+// isJSONKey 判断字符串字面量之后（跳过空白）是否紧跟冒号，是则为对象的键
+func isJSONKey(data []byte, end int) bool {
+	for i := end; i < len(data); i++ {
+		switch data[i] {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case ':':
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// bufferedResponseWriter 在确定响应是 JSON 之前先缓冲内容；
+// 一旦判定需要透传，就把已缓冲的内容写出并切换为直通模式。
+type bufferedResponseWriter struct {
 	gin.ResponseWriter
-	body *bytes.Buffer
+	body          bytes.Buffer
+	passedThrough bool
 }
 
-func (w *desensitizeWriter) Write(b []byte) (int, error) {
-	if w.body != nil {
-		w.body.Write(b)
+func (w *bufferedResponseWriter) Write(b []byte) (int, error) {
+	if w.passedThrough {
+		return w.ResponseWriter.Write(b)
 	}
-	return w.ResponseWriter.Write(b)
+
+	// 流式响应（如 SSE）不能等到请求结束才写出，Content-Type 不是 JSON 就立即透传
+	if !isJSONContentType(w.Header().Get("Content-Type")) {
+		w.flushThrough()
+		return w.ResponseWriter.Write(b)
+	}
+	if w.body.Len()+len(b) > desensitizeMaxBody {
+		w.flushThrough()
+		return w.ResponseWriter.Write(b)
+	}
+
+	w.body.Write(b)
+	return len(b), nil
 }
 
-// Ensure unused imports aren't flagged.
-var _ io.Reader = (*bytes.Buffer)(nil)
-var _ http.ResponseWriter = (*desensitizeWriter)(nil)
+// Flush 由 handler 主动调用时，说明内容需要立即送达客户端，此时不能再缓冲
+func (w *bufferedResponseWriter) Flush() {
+	if !w.passedThrough {
+		w.flushThrough()
+	}
+	w.ResponseWriter.Flush()
+}
+
+func (w *bufferedResponseWriter) flushThrough() {
+	w.passedThrough = true
+	if w.body.Len() > 0 {
+		_, _ = w.ResponseWriter.Write(w.body.Bytes())
+		w.body.Reset()
+	}
+}
+
+var _ http.ResponseWriter = (*bufferedResponseWriter)(nil)
+var _ http.Flusher = (*bufferedResponseWriter)(nil)
