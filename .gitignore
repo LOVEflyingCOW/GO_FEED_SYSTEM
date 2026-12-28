@@ -1,7 +1,29 @@
 
+# 依赖
 frontend/node_modules/
-frontend/package-lock.json
+node_modules/
+
+# 构建产物与覆盖率输出
 frontend/dist/
+*.exe
+coverage
+*_coverage
+
+# 本地环境变量与密钥
+.env
+.env.*
+!.env.example
+
+# 用户上传的文件与视频分片
+uploads/
+*.m4s
+
+# 测试生成的报告与数据
+tests/reports/
+tests/data/
+
+# IDE 生成物
+.trae-html-share-packages/
 
 .DS_Store
 *.log
