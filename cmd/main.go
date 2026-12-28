@@ -37,18 +37,23 @@ import (
 	"feedsystem_video_go/internal/search"
 	"feedsystem_video_go/internal/social"
 	"feedsystem_video_go/internal/sse"
+	"feedsystem_video_go/internal/staticfiles"
 	"feedsystem_video_go/internal/video"
 	"feedsystem_video_go/internal/videoai"
 	"feedsystem_video_go/internal/videoai/vectorindex"
 	"feedsystem_video_go/internal/worker"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+// defaultBodyLimit 是 JSON 接口的请求体上限；头像、视频、小游戏上传路由上会单独放宽。
+const defaultBodyLimit = 1 << 20
 
 func main() {
 	// 加载配置
@@ -186,6 +191,7 @@ func main() {
 	//初始化账户模块
 	accountRepo := account.NewAccountRepository(sqlDB)
 	accountService := account.NewAccountService(accountRepo, redisClient, cfg.Storage.BaseURL)
+	accountService.SetUploadDir(cfg.Storage.UploadDir)
 	accountHandler := account.NewAccountHandler(accountService)
 	log.Printf("Account module initialized")
 
@@ -584,10 +590,19 @@ func main() {
 	feedHandler := feed.NewFeedHandler(feedService)
 	log.Printf("Feed module initialized")
 
-	// 创建路由器
+	// 创建路由器。默认 release 模式：debug 模式会打印全部路由，panic 时还会把堆栈写进响应。
+	// 本地调试需要看路由表时设置 GIN_MODE=debug。
+	if os.Getenv("GIN_MODE") == "" {
+		gin.SetMode(gin.ReleaseMode)
+	}
 	r := gin.Default()
 
-	// 全局中间件：trace_id 贯穿 + 敏感信息脱敏
+	// 全局中间件，按执行顺序排列：
+	// 安全响应头；跨域（必须全局注册，预检请求不对应任何路由）；请求体默认上限 1MB，上传路由单独放宽；
+	// trace_id 贯穿；响应里的敏感信息脱敏
+	r.Use(middleware.SecureHeaders())
+	r.Use(middleware.CORS(cfg.CORS.AllowOrigins))
+	r.Use(middleware.LimitBody(defaultBodyLimit))
 	r.Use(middleware.TraceIDMiddleware())
 	r.Use(middleware.DesensitizeMiddleware())
 
@@ -627,8 +642,14 @@ func main() {
 	}
 	rtr.RegisterRoutes(r)
 
-	// 静态文件服务
-	r.Static("/uploads", "./uploads")
+	// 上传目录只提供媒体文件：不按浏览器嗅探的类型响应，混进去的网页和脚本一律 404。
+	// 小游戏页面在 CSP 沙箱中运行，只有前端来源白名单能把它嵌进 iframe。
+	uploads := http.StripPrefix("/uploads/", staticfiles.Handler(staticfiles.Options{
+		Dir:            cfg.Storage.UploadDir,
+		FrameAncestors: cfg.CORS.AllowOrigins,
+	}))
+	r.GET("/uploads/*path", gin.WrapH(uploads))
+	r.HEAD("/uploads/*path", gin.WrapH(uploads))
 
 	//启动服务
 	log.Printf("Server is running on port %d", cfg.Server.Port)

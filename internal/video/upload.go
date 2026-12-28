@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"feedsystem_video_go/internal/apierror"
+	"feedsystem_video_go/internal/pkg/filecheck"
 
 	ffmpeg "github.com/u2takey/ffmpeg-go"
 )
@@ -124,11 +125,15 @@ func (us *UploadService) saveFile(file *multipart.FileHeader, accountID uint, fi
 	if err := validateUploadFile(file, fileType); err != nil {
 		return "", err
 	}
+	// 按内容校验真实类型：扩展名和请求头里的 Content-Type 都可以伪造
+	if err := filecheck.CheckMultipartFile(file); err != nil {
+		return "", err
+	}
 
-	// 生成唯一文件名：accountID_timestamp_pid.ext
+	// 生成唯一文件名：accountID_纳秒时间戳_pid.ext。
+	// 时间戳用纳秒：同一账号在同一秒内连续上传时，秒级时间戳会让后一次覆盖前一次的文件。
 	ext := strings.ToLower(filepath.Ext(file.Filename))
-	timestamp := time.Now().Unix()
-	filename := fmt.Sprintf("%d_%d_%d%s", accountID, timestamp, os.Getpid(), ext)
+	filename := fmt.Sprintf("%d_%d_%d%s", accountID, time.Now().UnixNano(), os.Getpid(), ext)
 
 	filePath := filepath.Join(us.uploadDir, filename)
 
@@ -158,10 +163,23 @@ func (us *UploadService) saveFile(file *multipart.FileHeader, accountID uint, fi
 		return "", err
 	}
 
+	if fileType == "video" {
+		// 文件头合法不等于内容是视频：用 ffprobe 确认能解出视频流，垃圾数据在这里被挡住
+		hasVideo, err := filecheck.HasVideoStream(filePath)
+		if err != nil || !hasVideo {
+			os.Remove(filePath)
+			if err != nil && filecheck.IsProbeUnavailable(err) {
+				return "", fmt.Errorf("ffprobe is not available on the server: %w", err)
+			}
+			return "", apierror.ErrInvalidFileType
+		}
+	}
+
 	return filename, nil
 }
 
-// validateUploadFile 校验上传文件的扩展名、大小和 MIME 类型
+// validateUploadFile 校验上传文件的扩展名和大小。
+// 文件内容不在这里判断：请求头里的 Content-Type 由客户端填写、可以伪造，真实类型由 saveFile 按内容校验。
 func validateUploadFile(file *multipart.FileHeader, fileType string) error {
 	if file == nil {
 		return apierror.ErrValidation
@@ -171,16 +189,13 @@ func validateUploadFile(file *multipart.FileHeader, fileType string) error {
 
 	var allowedExts map[string]bool
 	var maxSize int64
-	var mimePrefix string
 	switch fileType {
 	case "video":
 		allowedExts = map[string]bool{".mp4": true, ".mov": true, ".avi": true, ".mkv": true, ".webm": true}
 		maxSize = 200 << 20
-		mimePrefix = "video/"
 	case "cover":
 		allowedExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".gif": true}
 		maxSize = 10 << 20
-		mimePrefix = "image/"
 	default:
 		return apierror.ErrInvalidFileType
 	}
@@ -192,11 +207,6 @@ func validateUploadFile(file *multipart.FileHeader, fileType string) error {
 		return apierror.ErrFileTooLarge
 	}
 
-	contentType := file.Header.Get("Content-Type")
-	if contentType != "" && contentType != "application/octet-stream" && !strings.HasPrefix(contentType, mimePrefix) {
-		return apierror.ErrInvalidFileType
-	}
-
 	return nil
 }
 
@@ -206,7 +216,7 @@ func validateUploadFile(file *multipart.FileHeader, fileType string) error {
 // 返回封面文件名和错误信息
 func (us *UploadService) extractCover(videoPath string, accountID uint) (string, error) {
 	// 生成封面文件名
-	coverFilename := fmt.Sprintf("%d_%d_cover.jpg", accountID, time.Now().Unix())
+	coverFilename := fmt.Sprintf("%d_%d_cover.jpg", accountID, time.Now().UnixNano())
 	coverPath := filepath.Join(us.uploadDir, coverFilename)
 
 	// 使用ffmpeg提取第一帧作为封面

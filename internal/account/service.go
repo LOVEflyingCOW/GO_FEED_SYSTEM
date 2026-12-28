@@ -17,6 +17,7 @@ import (
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/auth"
 	"feedsystem_video_go/internal/middleware/redis"
+	"feedsystem_video_go/internal/pkg/filecheck"
 	"feedsystem_video_go/internal/pkg/logger"
 
 	"github.com/go-sql-driver/mysql"
@@ -420,10 +421,14 @@ func (as *AccountService) UploadAvatar(ctx context.Context, accountID uint, file
 	if err := validateAvatar(file); err != nil {
 		return "", err
 	}
+	// 按内容校验真实类型：扩展名和请求头里的 Content-Type 都可以伪造
+	if err := filecheck.CheckMultipartFile(file); err != nil {
+		return "", err
+	}
 
-	// 生成唯一文件名
-	ext := strings.ToLower(filepath.Ext(file.Filename))
-	timestamp := time.Now().Unix()
+	// 生成唯一文件名（纳秒时间戳，同一秒内重复上传也不会互相覆盖）
+	ext := avatarExt(file.Filename)
+	timestamp := time.Now().UnixNano()
 	filename := fmt.Sprintf("avatar_%d_%d%s", accountID, timestamp, ext)
 
 	// 保存文件到上传目录
@@ -438,16 +443,6 @@ func (as *AccountService) UploadAvatar(ctx context.Context, accountID uint, file
 		return "", err
 	}
 	defer src.Close()
-
-	// 读文件头做内容嗅探，再把读写位置拨回开头
-	head := make([]byte, sniffLen)
-	n, err := io.ReadFull(src, head)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	if err := validateImageContent(ext, head[:n], src); err != nil {
-		return "", err
-	}
 
 	dst, err := os.Create(filePath)
 	if err != nil {

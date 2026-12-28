@@ -44,7 +44,8 @@ func (us *UploadService) UploadGame(ctx context.Context, accountID uint, usernam
 		return nil, fmt.Errorf("failed to create game directory: %w", err)
 	}
 
-	dirName := fmt.Sprintf("%d_%d_%d", accountID, time.Now().Unix(), os.Getpid())
+	// 目录名带纳秒时间戳：同一账号在同一秒内连续上传时，秒级时间戳会让后一次落进前一次的目录
+	dirName := fmt.Sprintf("%d_%d_%d", accountID, time.Now().UnixNano(), os.Getpid())
 	targetDir := filepath.Join(us.uploadDir, gamesSubDir, dirName)
 
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
@@ -204,7 +205,7 @@ func (us *UploadService) saveIcon(file *multipart.FileHeader, accountID uint, di
 		return "", apierror.ErrFileTooLarge
 	}
 
-	filename := fmt.Sprintf("%d_%d_%s_icon%s", accountID, time.Now().Unix(), dirName, ext)
+	filename := fmt.Sprintf("%d_%d_%s_icon%s", accountID, time.Now().UnixNano(), dirName, ext)
 	filePath := filepath.Join(us.uploadDir, gamesSubDir, filename)
 
 	src, err := file.Open()

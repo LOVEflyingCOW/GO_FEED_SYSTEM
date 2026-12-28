@@ -16,6 +16,7 @@ type Config struct {
 	RabbitMQ      RabbitMQConfig      `mapstructure:"rabbitmq"`
 	Storage       StorageConfig       `mapstructure:"storage"`
 	JWT           JWTConfig           `mapstructure:"jwt"`
+	CORS          CORSConfig          `mapstructure:"cors"`
 	Elasticsearch ElasticsearchConfig `mapstructure:"elasticsearch"`
 	Media         MediaConfig         `mapstructure:"media"`
 	Moderation    ModerationConfig    `mapstructure:"moderation"`
@@ -125,6 +126,12 @@ type JWTConfig struct {
 	Secret string `mapstructure:"secret"`
 }
 
+// CORSConfig 配置允许访问 API 的前端来源白名单。
+type CORSConfig struct {
+	// AllowOrigins 是完整的来源（scheme + host + port），例如 https://video.example.com
+	AllowOrigins []string `mapstructure:"allow_origins"`
+}
+
 type ElasticsearchConfig struct {
 	Addresses []string `mapstructure:"addresses"`
 	Username  string   `mapstructure:"username"`
@@ -191,6 +198,7 @@ func LoadLocalDev(filename string) (Config, bool, error) {
 	v.SetDefault("rabbitmq.password", defaults.RabbitMQ.Password)
 	v.SetDefault("storage.upload_dir", defaults.Storage.UploadDir)
 	v.SetDefault("storage.base_url", defaults.Storage.BaseURL)
+	v.SetDefault("cors.allow_origins", defaults.CORS.AllowOrigins)
 	// .env 里沿用的短键名（UPLOAD_DIR / BASE_URL）不在 "." -> "_" 的映射规则内，显式绑定后才会生效
 	_ = v.BindEnv("storage.upload_dir", "STORAGE_UPLOAD_DIR", "UPLOAD_DIR")
 	_ = v.BindEnv("storage.base_url", "STORAGE_BASE_URL", "BASE_URL")
@@ -281,6 +289,10 @@ func DefaultLocalConfig() Config {
 		Storage: StorageConfig{
 			UploadDir: "./uploads",
 			BaseURL:   "http://localhost:8081/uploads",
+		},
+		// 本地开发时 vite 在 3000 端口提供前端页面
+		CORS: CORSConfig{
+			AllowOrigins: []string{"http://localhost:3000", "http://127.0.0.1:3000"},
 		},
 		Elasticsearch: ElasticsearchConfig{
 			Addresses: []string{"http://localhost:9200"},

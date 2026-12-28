@@ -448,42 +448,6 @@ func buildAvatarFile(t *testing.T, name string, body []byte) *multipart.FileHead
 	return form.File["avatar"][0]
 }
 
-func TestValidateImageContent(t *testing.T) {
-	seeker := func(b []byte) *bytes.Reader { return bytes.NewReader(b) }
-
-	for _, ext := range []string{".png", ".jpg", ".gif", ".webp"} {
-		data := encodeImage(t, ext)
-		head := data
-		if len(head) > sniffLen {
-			head = head[:sniffLen]
-		}
-		if err := validateImageContent(ext, head, seeker(data)); err != nil {
-			t.Fatalf("real %s rejected: %v", ext, err)
-		}
-	}
-
-	// 伪装成图片的网页
-	html := []byte("<html><body><script>alert(1)</script></body></html>")
-	if err := validateImageContent(".png", html, seeker(html)); !errors.Is(err, apierror.ErrInvalidFileType) {
-		t.Fatalf("html as .png err = %v, want ErrInvalidFileType", err)
-	}
-	// 扩展名与内容不符
-	pngBytes := encodeImage(t, ".png")
-	if err := validateImageContent(".jpg", pngBytes, seeker(pngBytes)); !errors.Is(err, apierror.ErrInvalidFileType) {
-		t.Fatalf("png as .jpg err = %v, want ErrInvalidFileType", err)
-	}
-	// 只有魔数、没有合法结构的文件
-	broken := append([]byte(nil), pngBytes[:8]...)
-	broken = append(broken, make([]byte, 40)...)
-	if err := validateImageContent(".png", broken, seeker(broken)); !errors.Is(err, apierror.ErrInvalidFileType) {
-		t.Fatalf("broken png err = %v, want ErrInvalidFileType", err)
-	}
-	// 空文件
-	if err := validateImageContent(".png", nil, seeker(nil)); !errors.Is(err, apierror.ErrInvalidFileType) {
-		t.Fatalf("empty file err = %v, want ErrInvalidFileType", err)
-	}
-}
-
 func TestValidateAvatar(t *testing.T) {
 	if err := validateAvatar(buildAvatarFile(t, "a.png", encodeImage(t, ".png"))); err != nil {
 		t.Fatalf("valid png err = %v", err)

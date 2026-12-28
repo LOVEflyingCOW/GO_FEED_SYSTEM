@@ -28,6 +28,13 @@ storage:
   upload_dir: ./uploads
   base_url: http://localhost:8081/uploads
 
+# 允许跨域访问 API 的前端来源（完整的 scheme + host + port）。
+# 不在列表里的来源拿不到 CORS 允许头；前端与 API 同源部署时这里可以为空。
+cors:
+  allow_origins:
+    - http://localhost:3000
+    - http://127.0.0.1:3000
+
 elasticsearch:
   addresses:
     - http://localhost:9200

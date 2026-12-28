@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -44,6 +45,30 @@ func TestLoadLocalDev_EnvOverrides(t *testing.T) {
 		}
 		if cfg.Storage.BaseURL != "https://cdn.example.com/uploads" {
 			t.Errorf("Storage.BaseURL = %q, want value from STORAGE_BASE_URL", cfg.Storage.BaseURL)
+		}
+		// 配置文件没有 cors 段，来源白名单取默认的本地开发地址
+		want := []string{"http://localhost:3000", "http://127.0.0.1:3000"}
+		if strings.Join(cfg.CORS.AllowOrigins, ",") != strings.Join(want, ",") {
+			t.Errorf("CORS.AllowOrigins = %v, want %v", cfg.CORS.AllowOrigins, want)
+		}
+	})
+
+	// 跨域白名单可以用逗号分隔的环境变量覆盖（不带空格；CORS 中间件会再做一次 trim）
+	t.Run("cors origins from env", func(t *testing.T) {
+		t.Setenv("CORS_ALLOW_ORIGINS", "https://video.example.com,https://www.video.example.com")
+
+		cfg, _, err := LoadLocalDev(path)
+		if err != nil {
+			t.Fatalf("LoadLocalDev() err = %v", err)
+		}
+		want := []string{"https://video.example.com", "https://www.video.example.com"}
+		if len(cfg.CORS.AllowOrigins) != len(want) {
+			t.Fatalf("CORS.AllowOrigins = %#v, want %v", cfg.CORS.AllowOrigins, want)
+		}
+		for i := range want {
+			if cfg.CORS.AllowOrigins[i] != want[i] {
+				t.Fatalf("CORS.AllowOrigins[%d] = %q, want %q", i, cfg.CORS.AllowOrigins[i], want[i])
+			}
 		}
 	})
 }

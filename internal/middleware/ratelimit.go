@@ -64,13 +64,19 @@ func (rl *rateLimiter) sweepLocked(windowStart time.Time) {
 	}
 }
 
+// rejectTooMany 统一返回 429，并告诉客户端多久之后可以重试
+func rejectTooMany(c *gin.Context, window time.Duration) {
+	c.Header("Retry-After", strconv.Itoa(int(window.Seconds())))
+	c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many requests"})
+	c.Abort()
+}
+
 func RateLimitMiddleware(limit int, window time.Duration) gin.HandlerFunc {
 	rl := newRateLimiter(limit, window)
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
 		if !rl.allow(ip) {
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many requests"})
-			c.Abort()
+			rejectTooMany(c, window)
 			return
 		}
 		c.Next()
@@ -87,8 +93,7 @@ func AccountRateLimitMiddleware(limit int, window time.Duration) gin.HandlerFunc
 			key = "account:" + strconv.FormatUint(uint64(accountID), 10)
 		}
 		if !rl.allow(key) {
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many requests"})
-			c.Abort()
+			rejectTooMany(c, window)
 			return
 		}
 		c.Next()

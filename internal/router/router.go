@@ -154,16 +154,31 @@ func NewRouter(
 	}
 }
 
+// 每个路由的限流与请求体上限。计数在进程内存里，按实例独立。
+const (
+	authRequestLimit    = 20 // 登录、注册：每个 IP 每分钟
+	refreshRequestLimit = 60 // 刷新 token：每个 IP 每分钟
+	writeRequestLimit   = 60 // 评论、私信：每个账号每分钟
+	likeRequestLimit    = 120
+	uploadRequestLimit  = 30 // 视频上传：每个账号每小时
+	gameUploadLimit     = 20 // 小游戏上传：每个账号每小时
+
+	avatarBodyLimit = 6 << 20   // 头像 5MB 加上表单开销
+	videoBodyLimit  = 212 << 20 // 视频 200MB 加封面 10MB 和表单开销
+	gameBodyLimit   = 26 << 20  // 游戏包 20MB 加图标 5MB 和表单开销
+)
+
 func (r *Router) RegisterRoutes(engine *gin.Engine) {
+	// 跨域、安全响应头和请求体默认上限由 main.go 注册为全局中间件
 	api := engine.Group("/api/v1")
-	api.Use(middleware.CORS())
 	api.Use(middleware.AuthMiddleware())
 
 	account := api.Group("/account")
 	{
-		account.POST("/register", r.accountHandler.CreateAccount)
-		account.POST("/login", r.accountHandler.Login)
-		account.POST("/refresh", r.accountHandler.Refresh)
+		// 登录和注册按 IP 限流；按账号的失败锁定在 AccountService 里
+		account.POST("/register", middleware.RateLimitMiddleware(authRequestLimit, time.Minute), r.accountHandler.CreateAccount)
+		account.POST("/login", middleware.RateLimitMiddleware(authRequestLimit, time.Minute), r.accountHandler.Login)
+		account.POST("/refresh", middleware.RateLimitMiddleware(refreshRequestLimit, time.Minute), r.accountHandler.Refresh)
 		account.GET("/search", r.accountHandler.SearchUsers)
 
 		account.Use(middleware.RequireAuth())
@@ -173,7 +188,7 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 			account.PUT("/password", r.accountHandler.ChangePassword)
 			account.PUT("/profile", r.accountHandler.UpdateProfile)
 			account.POST("/logout", r.accountHandler.Logout)
-			account.POST("/avatar", r.accountHandler.UploadAvatar)
+			account.POST("/avatar", middleware.LimitBody(avatarBodyLimit), r.accountHandler.UploadAvatar)
 		}
 	}
 
@@ -189,14 +204,14 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 
 		video.Use(middleware.RequireAuth())
 		{
-			video.POST("/upload", r.videoHandler.UploadVideo)
+			video.POST("/upload", middleware.LimitBody(videoBodyLimit), middleware.AccountRateLimitMiddleware(uploadRequestLimit, time.Hour), r.videoHandler.UploadVideo)
 			video.PATCH("/:id/visibility", r.videoHandler.UpdateVisibility)
 			video.DELETE("/:id", r.videoHandler.DeleteVideo)
 		}
 	}
 
 	like := api.Group("/like")
-	like.Use(middleware.RequireAuth())
+	like.Use(middleware.RequireAuth(), middleware.AccountRateLimitMiddleware(likeRequestLimit, time.Minute))
 	{
 		like.POST("/:video_id", r.likeHandler.LikeVideo)
 		like.DELETE("/:video_id", r.likeHandler.UnlikeVideo)
@@ -210,7 +225,7 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 
 		comment.Use(middleware.RequireAuth())
 		{
-			comment.POST("/:video_id", r.commentHandler.CreateComment)
+			comment.POST("/:video_id", middleware.AccountRateLimitMiddleware(writeRequestLimit, time.Minute), r.commentHandler.CreateComment)
 		}
 	}
 	commentDelete := api.Group("/comment")
@@ -249,7 +264,7 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 	message := api.Group("/message")
 	message.Use(middleware.RequireAuth())
 	{
-		message.POST("/send", r.messageHandler.SendMessage)
+		message.POST("/send", middleware.AccountRateLimitMiddleware(writeRequestLimit, time.Minute), r.messageHandler.SendMessage)
 		message.GET("/conversations", r.messageHandler.GetConversations)
 		message.GET("/video", r.messageHandler.GetVideoMessages)
 		message.PUT("/video/:id/read", r.messageHandler.MarkVideoMessageAsRead)
@@ -298,7 +313,7 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 
 		gameGroup.Use(middleware.RequireAuth())
 		{
-			gameGroup.POST("/upload", r.gameHandler.UploadGame)
+			gameGroup.POST("/upload", middleware.LimitBody(gameBodyLimit), middleware.AccountRateLimitMiddleware(gameUploadLimit, time.Hour), r.gameHandler.UploadGame)
 			gameGroup.GET("/my/list", r.gameHandler.ListMyGames)
 			gameGroup.POST("/:id/play", r.gameHandler.ReportPlay)
 			gameGroup.POST("/:id/score", r.gameHandler.SubmitScore)
