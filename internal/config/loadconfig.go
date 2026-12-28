@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"io/fs"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -189,6 +191,9 @@ func LoadLocalDev(filename string) (Config, bool, error) {
 	v.SetDefault("rabbitmq.password", defaults.RabbitMQ.Password)
 	v.SetDefault("storage.upload_dir", defaults.Storage.UploadDir)
 	v.SetDefault("storage.base_url", defaults.Storage.BaseURL)
+	// .env 里沿用的短键名（UPLOAD_DIR / BASE_URL）不在 "." -> "_" 的映射规则内，显式绑定后才会生效
+	_ = v.BindEnv("storage.upload_dir", "STORAGE_UPLOAD_DIR", "UPLOAD_DIR")
+	_ = v.BindEnv("storage.base_url", "STORAGE_BASE_URL", "BASE_URL")
 	v.SetDefault("elasticsearch.addresses", defaults.Elasticsearch.Addresses)
 	v.SetDefault("elasticsearch.username", defaults.Elasticsearch.Username)
 	v.SetDefault("elasticsearch.password", defaults.Elasticsearch.Password)
@@ -228,7 +233,9 @@ func LoadLocalDev(filename string) (Config, bool, error) {
 
 	usedDefault := false
 	if err := v.ReadInConfig(); err != nil {
-		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
+		// SetConfigFile 指定了确切路径时，文件不存在返回的是 *fs.PathError 而不是
+		// viper.ConfigFileNotFoundError，两种都要认，否则“缺文件用默认值”永远走不到。
+		if isConfigNotFound(err) {
 			usedDefault = true
 		} else {
 			return Config{}, usedDefault, err
@@ -238,6 +245,14 @@ func LoadLocalDev(filename string) (Config, bool, error) {
 	var cfg Config
 	err := v.Unmarshal(&cfg)
 	return cfg, usedDefault, err
+}
+
+// isConfigNotFound 判断读取配置失败的原因是否为文件不存在
+func isConfigNotFound(err error) bool {
+	if _, ok := err.(viper.ConfigFileNotFoundError); ok {
+		return true
+	}
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func DefaultLocalConfig() Config {

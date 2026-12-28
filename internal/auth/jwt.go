@@ -5,7 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"feedsystem_video_go/internal/apierror"
-	"log"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,29 +15,53 @@ import (
 )
 
 var (
+	jwtSecretMu    sync.RWMutex
 	jwtSecretBytes []byte
 	jwtSecretOnce  sync.Once
 )
 
-func SetJWTSecret(secret string) {
-	jwtSecretOnce.Do(func() {
-		if secret == "" {
-			b := make([]byte, 32)
-			if _, err := rand.Read(b); err != nil {
-				log.Fatalf("FATAL: cannot generate JWT secret: %v", err)
-			}
-			secret = hex.EncodeToString(b)
-			log.Printf("WARNING: JWT_SECRET not set, generated random key")
-		}
-		jwtSecretBytes = []byte(secret)
-	})
+// MinimumSecretLen 是 HS256 签名密钥的最小长度，启动时校验；测试里可以用任意非空字符串。
+const MinimumSecretLen = 32
+
+var (
+	// ErrSecretEmpty 表示进程在没有签名密钥的情况下尝试签发或校验 token。
+	ErrSecretEmpty = errors.New("jwt secret is not configured")
+	// ErrSecretTooShort 表示密钥长度不足 MinimumSecretLen。
+	ErrSecretTooShort = fmt.Errorf("jwt secret must be at least %d characters", MinimumSecretLen)
+)
+
+// ValidateSecret 检查密钥强度：不能为空，且长度不小于 MinimumSecretLen。
+func ValidateSecret(secret string) error {
+	if strings.TrimSpace(secret) == "" {
+		return ErrSecretEmpty
+	}
+	if len(secret) < MinimumSecretLen {
+		return ErrSecretTooShort
+	}
+	return nil
 }
 
-func jwtSecret() []byte {
-	if jwtSecretBytes == nil {
-		SetJWTSecret("")
+// SetJWTSecret 设置签名密钥，只在第一次调用时生效。
+// 密钥为空时返回错误且不做任何设置：宁可启动失败，也不用一个重启后就会变的临时密钥签发 token。
+func SetJWTSecret(secret string) error {
+	if strings.TrimSpace(secret) == "" {
+		return ErrSecretEmpty
 	}
-	return jwtSecretBytes
+	jwtSecretOnce.Do(func() {
+		jwtSecretMu.Lock()
+		jwtSecretBytes = []byte(secret)
+		jwtSecretMu.Unlock()
+	})
+	return nil
+}
+
+func jwtSecret() ([]byte, error) {
+	jwtSecretMu.RLock()
+	defer jwtSecretMu.RUnlock()
+	if len(jwtSecretBytes) == 0 {
+		return nil, ErrSecretEmpty
+	}
+	return jwtSecretBytes, nil
 }
 
 type Claims struct {
@@ -68,7 +93,11 @@ func GenerateTokenWithRole(accountID uint, username, role string) (string, error
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(jwtSecret())
+	key, err := jwtSecret()
+	if err != nil {
+		return "", err
+	}
+	return token.SignedString(key)
 }
 
 func GenerateRefreshToken(accountID uint) (string, error) {
@@ -87,7 +116,7 @@ func ParseToken(tokenString string) (*Claims, error) {
 			if token.Method == nil || token.Method.Alg() != jwt.SigningMethodHS256.Alg() {
 				return nil, errors.New("unexpected signing method")
 			}
-			return jwtSecret(), nil
+			return jwtSecret()
 		},
 	)
 	if err != nil {

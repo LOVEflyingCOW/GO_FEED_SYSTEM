@@ -67,8 +67,13 @@ func main() {
 		log.Printf("Config loaded from file: %s", configPath)
 	}
 
-	// 设置JWT密钥
-	auth.SetJWTSecret(cfg.JWT.Secret)
+	// 设置JWT密钥：缺失或过短直接拒绝启动，不回退到临时密钥
+	if err := auth.SetJWTSecret(cfg.JWT.Secret); err != nil {
+		log.Fatalf("Refuse to start: %v (set JWT_SECRET in the environment or .env)", err)
+	}
+	if err := auth.ValidateSecret(cfg.JWT.Secret); err != nil {
+		log.Fatalf("Refuse to start: %v", err)
+	}
 
 	// AI 指标先创建：Provider 可靠性包装层与后续画像/重排共用同一份注册表
 	aiMetrics := aimetrics.NewRegistry()
