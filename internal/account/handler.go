@@ -1,6 +1,7 @@
 package account
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -138,6 +139,10 @@ func (h *AccountHandler) Login(c *gin.Context) {
 	}
 	accessToken, refreshToken, acc, err := h.accountService.Login(c.Request.Context(), req.Username, req.Password)
 	if err != nil {
+		// 账号被锁定时告诉客户端多久之后再试，和限流中间件的 429 保持一致
+		if errors.Is(err, apierror.ErrTooManyAttempts) {
+			c.Header("Retry-After", strconv.Itoa(int(LoginLockoutWindow.Seconds())))
+		}
 		apierror.AbortWithError(c, err)
 		return
 	}

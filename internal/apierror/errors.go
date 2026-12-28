@@ -144,12 +144,20 @@ func ClassifyHTTPStatus(err error) int {
 	}
 }
 
-// ErrorResponse 统一错误响应
+// ErrorResponse 统一错误响应。
+// 被包装过的业务错误只返回最里层那句已定义的文案：内部上下文（例如 "failed to save video:"）留在日志里。
 func ErrorResponse(err error) gin.H {
 	if err == nil {
 		return gin.H{"error": "no error"}
 	}
-	return gin.H{"error": err.Error()}
+	// 从外往里逐层解包，一路记下最里层的那个已识别错误
+	message := err.Error()
+	for inner := err; inner != nil; inner = errors.Unwrap(inner) {
+		if ClassifyHTTPStatus(inner) != http.StatusInternalServerError {
+			message = inner.Error()
+		}
+	}
+	return gin.H{"error": message}
 }
 
 // AbortWithError 统一错误处理，直接中止请求并返回错误响应

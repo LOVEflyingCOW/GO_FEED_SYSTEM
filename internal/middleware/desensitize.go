@@ -8,14 +8,22 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 敏感信息正则：手机号（中国大陆 11 位）、邮箱、身份证号（15/18 位）
+// 敏感信息正则：手机号（中国大陆 11 位）、邮箱、身份证号（15/18 位）。
+//
+// 手机号和身份证号用 \b 限定为“独立的数字串”：前后不能紧挨其他数字、字母或下划号。
+// 否则文件名、时间戳、订单号里的一段数字也会被当成手机号，接口返回的 URL 就坏了
+// （例如 1_1798448912891087900.mp4 里的 17984489128）。
 var (
-	phoneRegex  = regexp.MustCompile(`1[3-9]\d{9}`)
+	phoneRegex  = regexp.MustCompile(`\b1[3-9][0-9]{9}\b`)
 	emailRegex  = regexp.MustCompile(`[\w.+-]+@[\w-]+\.[\w.-]+`)
-	idCardRegex = regexp.MustCompile(`[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]`)
+	idCardRegex = regexp.MustCompile(`\b[1-9][0-9]{5}(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx]\b`)
 
 	// jsonStringToken 匹配 JSON 里的字符串字面量，用来把脱敏限制在字符串值内
 	jsonStringToken = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+	// identifierLike 匹配 URL、路径、文件名这类系统生成的字符串，它们不参与脱敏：
+	// 里面的数字是 ID 或时间戳，不是联系方式。
+	identifierLike = regexp.MustCompile(`://|^/|^[A-Za-z0-9_./%+-]+\.[A-Za-z0-9]{2,8}$`)
 )
 
 // desensitizeMaxBody 是参与脱敏的最大响应体，超过则原样透传，避免大响应占用内存。
@@ -67,10 +75,13 @@ func maskSensitiveJSON(data []byte) []byte {
 		start, end := loc[0], loc[1]
 		masked = append(masked, data[last:start]...)
 		token := data[start:end]
-		if !isJSONKey(data, end) {
-			token = phoneRegex.ReplaceAll(token, []byte("1**********"))
-			token = emailRegex.ReplaceAll(token, []byte("***@***"))
-			token = idCardRegex.ReplaceAll(token, []byte("******************"))
+		// token 带着两端的引号，判断和替换都用去引号的值
+		if !isJSONKey(data, end) && !identifierLike.Match(token[1:len(token)-1]) {
+			value := token[1 : len(token)-1]
+			value = phoneRegex.ReplaceAll(value, []byte("1**********"))
+			value = emailRegex.ReplaceAll(value, []byte("***@***"))
+			value = idCardRegex.ReplaceAll(value, []byte("******************"))
+			token = append(append([]byte{'"'}, value...), '"')
 		}
 		masked = append(masked, token...)
 		last = end

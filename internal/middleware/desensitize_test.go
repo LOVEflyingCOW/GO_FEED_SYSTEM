@@ -143,3 +143,64 @@ func TestMaskSensitiveJSON_StringValuesOnly(t *testing.T) {
 		t.Fatal("JSON without strings must be returned unchanged")
 	}
 }
+
+// 只有独立的 11 位数字才是手机号：嵌在更长数字串里的不算。
+// 端到端测试曾发现：纳秒时间戳的文件名里有一段 17984489128，导致接口返回的视频 URL 被打上星号。
+func TestMaskSensitiveJSON_OnlyStandaloneNumbers(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"phone in a sentence", "call 13800138000 now", "call 1********** now"},
+		{"phone attached to CJK text", "电话13800138000，速联系", "电话1**********，速联系"},
+		{"two phones", "13800138000 / 13900139000", "1********** / 1**********"},
+		{"phone with punctuation", "(13800138000)", "(1**********)"},
+		{"digits embedded in a longer run", "ref 1798448912891087900 end", "ref 1798448912891087900 end"},
+		{"12 digit number", "138001380001", "138001380001"},
+		{"digits attached to letters", "user13800138000", "user13800138000"},
+		{"digits attached to underscore", "a_13800138000_b", "a_13800138000_b"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{"text":"` + tc.in + `"}`)
+			got := string(maskSensitiveJSON(raw))
+			if want := `{"text":"` + tc.want + `"}`; got != want {
+				t.Fatalf("masked = %s\nwant     %s", got, want)
+			}
+		})
+	}
+}
+
+// URL、路径、文件名、ID 这类系统生成的字符串不脱敏，否则前端拿到的是坏链接。
+func TestMaskSensitiveJSON_LeavesIdentifiersAlone(t *testing.T) {
+	values := []string{
+		"http://localhost:8081/uploads/1_1798448912891087900_445796.mp4",
+		"http://localhost:8081/uploads/avatar_13800138000.png",
+		"https://cdn.example.com/a/b.jpg",
+		"1_1798448912891087900_cover.jpg",
+		"uploads/hls/1/hls/master.m3u8",
+		"/api/v1/video/13800138000",
+		"builtin:snake",
+	}
+	for _, v := range values {
+		raw := []byte(`{"url":"` + v + `"}`)
+		if got := string(maskSensitiveJSON(raw)); got != string(raw) {
+			t.Fatalf("%q was altered: %s", v, got)
+		}
+	}
+
+	// 邮箱出现在 URL 里也不动
+	raw := []byte(`{"url":"https://example.com/users/someone@example.com"}`)
+	if got := string(maskSensitiveJSON(raw)); got != string(raw) {
+		t.Fatalf("URL containing an email-like segment was altered: %s", got)
+	}
+
+	// 纯文本里的邮箱和身份证仍然脱敏
+	raw = []byte(`{"bio":"someone@example.com / 11010119900307123X","plain":"13800138000"}`)
+	got := string(maskSensitiveJSON(raw))
+	want := `{"bio":"***@*** / ******************","plain":"1**********"}`
+	if got != want {
+		t.Fatalf("masked = %s\nwant     %s", got, want)
+	}
+}

@@ -257,7 +257,7 @@ func TestLogin_LockoutAfterFailures(t *testing.T) {
 	as := newServiceWithCache(repo, cache)
 	mustCreateAccount(t, as, "alice", "password123")
 
-	for i := 0; i < loginFailLimit; i++ {
+	for i := 0; i < LoginFailLimit; i++ {
 		if _, _, _, err := as.Login(context.Background(), "alice", "wrongpassword"); err != apierror.ErrInvalidCredentials {
 			t.Fatalf("Login() failure #%d err = %v", i, err)
 		}
@@ -265,24 +265,24 @@ func TestLogin_LockoutAfterFailures(t *testing.T) {
 	// 大小写变体也算同一个账号
 	_, _, _, err := as.Login(context.Background(), "ALICE", "password123")
 	if err != apierror.ErrTooManyAttempts {
-		t.Fatalf("Login() after %d failures err = %v, want ErrTooManyAttempts", loginFailLimit, err)
+		t.Fatalf("Login() after %d failures err = %v, want ErrTooManyAttempts", LoginFailLimit, err)
 	}
 	if got := apierror.ClassifyHTTPStatus(err); got != http.StatusTooManyRequests {
 		t.Fatalf("lockout maps to %d, want 429", got)
 	}
 
 	// 过期后恢复
-	cache.now = cache.now.Add(loginFailWindow + time.Second)
+	cache.now = cache.now.Add(LoginLockoutWindow + time.Second)
 	if _, _, _, err := as.Login(context.Background(), "alice", "password123"); err != nil {
 		t.Fatalf("Login() after the lockout expired err = %v", err)
 	}
 
 	// 成功登录清零计数：失败 4 次、成功 1 次、再失败 4 次，不应被锁
-	for i := 0; i < loginFailLimit-1; i++ {
+	for i := 0; i < LoginFailLimit-1; i++ {
 		_, _, _, _ = as.Login(context.Background(), "alice", "wrongpassword")
 	}
 	mustLogin(t, as, "alice", "password123")
-	for i := 0; i < loginFailLimit-1; i++ {
+	for i := 0; i < LoginFailLimit-1; i++ {
 		if _, _, _, err := as.Login(context.Background(), "alice", "wrongpassword"); err != apierror.ErrInvalidCredentials {
 			t.Fatalf("Login() failure after reset #%d err = %v, i", i, err)
 		}
@@ -297,7 +297,7 @@ func TestLogin_CacheUnavailableDoesNotLock(t *testing.T) {
 	as := newServiceWithCache(repo, cache)
 	mustCreateAccount(t, as, "alice", "password123")
 
-	for i := 0; i < loginFailLimit+3; i++ {
+	for i := 0; i < LoginFailLimit+3; i++ {
 		_, _, _, _ = as.Login(context.Background(), "alice", "wrongpassword")
 	}
 	if _, _, _, err := as.Login(context.Background(), "alice", "password123"); err != nil {
