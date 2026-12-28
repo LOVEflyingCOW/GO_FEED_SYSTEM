@@ -5,10 +5,14 @@ import (
 	"errors"
 	"feedsystem_video_go/internal/account"
 	"feedsystem_video_go/internal/apierror"
+	"feedsystem_video_go/internal/media"
+	"feedsystem_video_go/internal/moderation"
 	"feedsystem_video_go/internal/pkg/logger"
+	"feedsystem_video_go/internal/search"
 	"fmt"
 	"log"
 	"mime/multipart"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -18,15 +22,54 @@ type TimelineService interface {
 	AddToTimeline(ctx context.Context, videoID uint) error
 }
 
-type VideoService struct {
-	videoRepository *VideoRepository
-	accountRepo     *account.AccountRepository
-	uploadService   *UploadService
-	baseURL         string
-	timeline        TimelineService //添加时间线服务字段
+// TimelineRemover 是可选能力：视频转为非公开时从公共时间线移除。
+type TimelineRemover interface {
+	RemoveFromTimeline(ctx context.Context, videoID uint) error
 }
 
-func NewVideoService(videoRepository *VideoRepository, accountRepo *account.AccountRepository, uploadService *UploadService, baseURL string, timeline TimelineService) *VideoService {
+// PopularityPublisher 热度消息发布接口，用于将观看等行为异步投递到热度队列
+type PopularityPublisher interface {
+	PublishView(videoID, accountID uint) error
+}
+
+// SearchIndexer 搜索索引同步接口，由搜索引擎实现，用于视频上下线时同步文档
+type SearchIndexer interface {
+	IndexVideo(ctx context.Context, doc search.VideoDoc) error
+	DeleteVideo(ctx context.Context, videoID uint) error
+}
+
+// MediaProcessor 媒体处理接口，用于视频上传后异步转码/水印/内容理解
+type MediaProcessor interface {
+	Process(ctx context.Context, task media.ProcessTask) error
+}
+
+// ContentAnalyzePublisher 把视频交给 AI 内容分析。
+// 由 videoai.Submitter 实现：MQ 可用则投递，不可用则标记 skipped。
+type ContentAnalyzePublisher interface {
+	Submit(ctx context.Context, videoID uint) error
+}
+
+// VectorRemover 在视频转为非公开时从向量索引清除，避免私密内容出现在相似视频或混合检索里。
+// 由 vectorindex.Index 实现。
+type VectorRemover interface {
+	Delete(ctx context.Context, videoID uint) error
+}
+
+type VideoService struct {
+	videoRepository     VideoRepo
+	accountRepo         account.AccountRepo
+	uploadService       *UploadService
+	baseURL             string
+	timeline            TimelineService //添加时间线服务字段
+	popularityPublisher PopularityPublisher
+	searchIndexer       SearchIndexer
+	mediaProcessor      MediaProcessor
+	moderationAuditor   moderation.Auditor
+	contentAnalyzer     ContentAnalyzePublisher
+	vectorRemover       VectorRemover
+}
+
+func NewVideoService(videoRepository VideoRepo, accountRepo account.AccountRepo, uploadService *UploadService, baseURL string, timeline TimelineService) *VideoService {
 	return &VideoService{
 		videoRepository: videoRepository,
 		accountRepo:     accountRepo,
@@ -36,17 +79,51 @@ func NewVideoService(videoRepository *VideoRepository, accountRepo *account.Acco
 	}
 }
 
+// SetPopularityPublisher 注入热度消息发布器；未注入时观看行为不发布热度事件
+func (vs *VideoService) SetPopularityPublisher(p PopularityPublisher) {
+	vs.popularityPublisher = p
+}
+
+// SetSearchIndexer 注入搜索索引同步器；未注入时视频上下线不同步搜索引擎
+func (vs *VideoService) SetSearchIndexer(indexer SearchIndexer) {
+	vs.searchIndexer = indexer
+}
+
+// SetMediaProcessor 注入媒体处理器；未注入时视频上传后不做转码/水印/内容理解
+func (vs *VideoService) SetMediaProcessor(processor MediaProcessor) {
+	vs.mediaProcessor = processor
+}
+
+// SetModerationAuditor 注入机器审核器；未注入时视频上传后不做内容审核
+func (vs *VideoService) SetModerationAuditor(auditor moderation.Auditor) {
+	vs.moderationAuditor = auditor
+}
+
+// SetContentAnalyzer 注入 AI 内容分析提交器；未注入时上传后不触发 AI 分析
+func (vs *VideoService) SetContentAnalyzer(analyzer ContentAnalyzePublisher) {
+	vs.contentAnalyzer = analyzer
+}
+
+// SetVectorRemover 注入向量索引删除能力；未注入时转非公开视频依赖查询侧过滤
+func (vs *VideoService) SetVectorRemover(remover VectorRemover) {
+	vs.vectorRemover = remover
+}
+
 // UploadVideo 上传视频
 func (vs *VideoService) UploadVideo(
 	ctx context.Context,
 	accountID uint,
-	title, description, tags string,
+	title, description, tags, visibility string,
 	videoFile *multipart.FileHeader,
 	coverFile *multipart.FileHeader,
 ) (*UploadVideoResponse, error) {
 	// 1. 必传参数校验
 	if title == "" {
 		return nil, errors.New("title is required")
+	}
+	visibility, err := NormalizeVisibility(visibility)
+	if err != nil {
+		return nil, err
 	}
 
 	// 2. 自动生成标签
@@ -62,20 +139,140 @@ func (vs *VideoService) UploadVideo(
 
 	// 4. 执行上传
 	resp, err := vs.uploadService.UploadVideo(
-		ctx, accountID, acc.Username, title, description, tags, videoFile, coverFile,
+		ctx, accountID, acc.Username, title, description, tags, visibility, videoFile, coverFile,
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	// 5. 异步推送到时间线（不阻塞响应）
-	go func(vid uint) {
-		if vs.timeline != nil {
-			_ = vs.timeline.AddToTimeline(context.Background(), vid)
+	// 5. 只有公开视频进入公共时间线（不阻塞响应）
+	if IsPublic(visibility) {
+		go func(vid uint) {
+			if vs.timeline != nil {
+				_ = vs.timeline.AddToTimeline(context.Background(), vid)
+			}
+		}(resp.VideoID)
+	}
+
+	// 6. 仅公开视频异步同步到搜索引擎（不阻塞响应，失败仅记录警告）
+	go func() {
+		if vs.searchIndexer == nil || !IsPublic(visibility) {
+			return
 		}
-	}(resp.VideoID)
+		doc := search.VideoDoc{
+			ID:          resp.VideoID,
+			AccountID:   accountID,
+			Username:    acc.Username,
+			Title:       resp.Title,
+			TitlePinyin: search.ToPinyin(resp.Title),
+			Description: resp.Description,
+			Tags:        resp.Tags,
+			TagsPinyin:  search.ToPinyin(resp.Tags),
+			Visibility:  visibility,
+			CreatedAt:   time.Now(),
+		}
+		if err := vs.searchIndexer.IndexVideo(context.Background(), doc); err != nil {
+			log.Printf("[WARN] [VideoService] failed to index video to search engine: %v", err)
+		}
+	}()
+
+	// 7. 异步触发媒体处理（转码多码率、HLS/DASH、水印、竖屏适配、内容理解）
+	go func() {
+		if vs.mediaProcessor == nil {
+			return
+		}
+		task := media.ProcessTask{
+			VideoID:     resp.VideoID,
+			VideoPath:   resp.VideoPath,
+			Title:       resp.Title,
+			Description: resp.Description,
+			Tags:        resp.Tags,
+		}
+		if err := vs.mediaProcessor.Process(context.Background(), task); err != nil {
+			log.Printf("[WARN] [VideoService] failed to process media: %v", err)
+		}
+	}()
+
+	// 8. 异步机器内容审核（可选，未注入审核器时跳过）
+	go func() {
+		if vs.moderationAuditor == nil {
+			return
+		}
+		content := resp.Title + " " + resp.Description + " " + resp.Tags
+		vs.moderationAuditor.AuditContent(context.Background(), moderation.TargetVideo, resp.VideoID, content)
+	}()
+
+	// 9. 异步投递 AI 内容分析（可选，未注入时跳过）
+	// 只投递消息，绝不在这里同步调用模型：上传耗时不能随模型变慢。
+	go func() {
+		if vs.contentAnalyzer == nil {
+			return
+		}
+		if err := vs.contentAnalyzer.Submit(context.Background(), resp.VideoID); err != nil {
+			log.Printf("[WARN] [VideoService] failed to submit ai analysis for video %d: %v", resp.VideoID, err)
+		}
+	}()
 
 	return resp, nil
+}
+
+// UpdateVisibility 修改视频可见性；只有作者本人可操作。
+func (vs *VideoService) UpdateVisibility(ctx context.Context, videoID, accountID uint, visibility string) error {
+	normalized, err := NormalizeVisibility(visibility)
+	if err != nil {
+		return err
+	}
+
+	item, err := vs.videoRepository.FindByID(ctx, videoID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return apierror.ErrVideoNotFound
+		}
+		return err
+	}
+	// 不区分「不存在」与「无权限」，避免泄露他人私密视频是否存在。
+	if item.AccountID != accountID {
+		return apierror.ErrVideoNotFound
+	}
+
+	if err := vs.videoRepository.UpdateVideo(ctx, videoID, map[string]interface{}{"visibility": normalized}); err != nil {
+		return err
+	}
+	item.Visibility = normalized
+
+	if vs.timeline != nil {
+		if IsPublic(normalized) {
+			_ = vs.timeline.AddToTimeline(ctx, videoID)
+		} else if remover, ok := vs.timeline.(TimelineRemover); ok {
+			_ = remover.RemoveFromTimeline(ctx, videoID)
+		}
+	}
+
+	if vs.searchIndexer != nil {
+		if IsPublic(normalized) {
+			_ = vs.searchIndexer.IndexVideo(ctx, search.VideoDoc{
+				ID:           item.ID,
+				AccountID:    item.AccountID,
+				Username:     item.Username,
+				Title:        item.Title,
+				TitlePinyin:  search.ToPinyin(item.Title),
+				Description:  item.Description,
+				Tags:         item.Tags,
+				TagsPinyin:   search.ToPinyin(item.Tags),
+				ViewCount:    item.ViewCount,
+				LikeCount:    item.LikeCount,
+				CommentCount: item.CommentCount,
+				Visibility:   normalized,
+				CreatedAt:    item.CreatedAt,
+			})
+		} else {
+			_ = vs.searchIndexer.DeleteVideo(ctx, videoID)
+			if vs.vectorRemover != nil {
+				_ = vs.vectorRemover.Delete(ctx, videoID)
+			}
+		}
+	}
+	return nil
 }
 
 // GetVideo 获取视频详情
@@ -87,9 +284,19 @@ func (vs *VideoService) GetVideo(ctx context.Context, videoID uint, requestAccou
 		}
 		return nil, err
 	}
+	// 私密视频只允许作者本人查看；统一返回「不存在」避免泄露。
+	if video.Visibility == VisibilityPrivate && video.AccountID != requestAccountID {
+		return nil, apierror.ErrVideoNotFound
+	}
 
 	if err := vs.videoRepository.IncreaseViewCount(ctx, videoID); err != nil {
 		log.Printf("[WARN] [VideoService] failed to increase view count: %v", err)
+	}
+
+	if vs.popularityPublisher != nil {
+		if err := vs.popularityPublisher.PublishView(videoID, requestAccountID); err != nil {
+			log.Printf("[WARN] [VideoService] failed to publish view popularity: %v", err)
+		}
 	}
 
 	acc, err := vs.accountRepo.FindByID(ctx, video.AccountID)
@@ -215,6 +422,20 @@ func (vs *VideoService) DeleteVideo(ctx context.Context, videoID uint, accountID
 	if err := vs.videoRepository.DeleteVideo(ctx, videoID); err != nil {
 		return err
 	}
+
+	// 同步删除搜索引擎文档与向量索引（异步，失败不影响业务）
+	go func() {
+		if vs.searchIndexer != nil {
+			if err := vs.searchIndexer.DeleteVideo(context.Background(), videoID); err != nil {
+				log.Printf("[WARN] [VideoService] failed to delete video from search engine: %v", err)
+			}
+		}
+		if vs.vectorRemover != nil {
+			if err := vs.vectorRemover.Delete(context.Background(), videoID); err != nil {
+				log.Printf("[WARN] [VideoService] failed to remove video from vector index: %v", err)
+			}
+		}
+	}()
 
 	return vs.uploadService.DeleteVideoFiles(video.VideoPath, video.CoverPath)
 }

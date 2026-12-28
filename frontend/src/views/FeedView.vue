@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
 import { useUserStore } from '@/stores/user';
 import { feedAPI, likeAPI, commentAPI, socialAPI, videoAPI } from '@/api';
+import { suggestCommentReply, reportProfileEvents } from '@/api/ai';
+import type { ProfileAction, ProfileEventInput } from '@/api/ai';
 import type { FeedItem } from '@/types';
-import { Heart, MessageCircle, Send, Home, Search, PlusCircle, MessageCircle as MsgIcon, User, Flame, Users, Hash, Pause, Play } from 'lucide-vue-next';
+import { Heart, MessageCircle, Send, Home, Search, PlusCircle, MessageCircle as MsgIcon, User, Flame, Users, Hash, Pause, Play, Store, Gamepad2, ShieldCheck, Sparkles } from 'lucide-vue-next';
 
 const router = useRouter();
+const route = useRoute();
 const userStore = useUserStore();
 
 const windowHeight = ref(window.innerHeight);
@@ -28,8 +31,48 @@ const showComments = ref(false);
 const newComment = ref('');
 const commentsVideoId = ref(0);
 const comments = ref<any[]>([]);
+const highlightCommentId = ref(0);
+const aiReplyLoading = ref(0);
 
-const loadFeed = async (type: 'hot' | 'latest' | 'following') => {
+const newEventID = () => {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+};
+
+// 画像上报失败不影响播放与互动，静默忽略即可
+const reportEvents = (events: ProfileEventInput[]) => {
+  if (!userStore.isLoggedIn() || events.length === 0) return;
+  reportProfileEvents(events).catch(() => {});
+};
+
+const reportAction = (videoId: number, action: ProfileAction, durationMS = 0) => {
+  reportEvents([{ event_id: newEventID(), video_id: videoId, action, duration_ms: durationMS }]);
+};
+
+// 只有当前视频作者能看到评论的「AI 回复」入口
+const isVideoOwner = computed(() => {
+  if (!userStore.isLoggedIn()) return false;
+  const item = allItems.value.find((video) => video.video_id === commentsVideoId.value);
+  return !!item && item.account_id === userStore.accountId;
+});
+
+const suggestReply = async (comment: any) => {
+  if (aiReplyLoading.value || !isVideoOwner.value) return;
+  aiReplyLoading.value = comment.id;
+  try {
+    const result = await suggestCommentReply(comment.id);
+    // 只填入输入框，作者确认后再发送
+    newComment.value = result.reply;
+  } catch (err) {
+    console.error('AI reply error:', err);
+  } finally {
+    aiReplyLoading.value = 0;
+  }
+};
+
+const loadFeed = async (type: 'hot' | 'latest' | 'following', targetVideoId?: number) => {
   feedType.value = type;
   isLoading.value = true;
   hasMore.value = true;
@@ -51,22 +94,85 @@ const loadFeed = async (type: 'hot' | 'latest' | 'following') => {
       is_liked: item.is_liked || false,
       is_following: item.is_following || false
     }));
+
+    // 首页曝光事件用于短期兴趣聚合，一次加载最多上报 20 条
+    if (type === 'hot') {
+      reportEvents(allItems.value.slice(0, 20).map((item) => ({
+        event_id: newEventID(),
+        video_id: item.video_id,
+        action: 'impression' as ProfileAction,
+      })));
+    }
     
     if (userStore.isLoggedIn()) {
       await updateFollowStatus();
     }
     
-    currentIndex.value = 0;
     showEndTip.value = false;
     
     if (allItems.value.length > 0) {
-      currentVideoId.value = allItems.value[0].video_id;
+      // 如果有目标视频ID，找到并定位到该视频
+      if (targetVideoId) {
+        const targetIndex = allItems.value.findIndex(item => item.video_id === targetVideoId);
+        if (targetIndex !== -1) {
+          currentIndex.value = targetIndex;
+        } else {
+          // 如果当前页没有找到，尝试加载更多
+          await findVideoById(targetVideoId);
+        }
+      } else {
+        currentIndex.value = 0;
+      }
+      currentVideoId.value = allItems.value[currentIndex.value].video_id;
       nextTick(() => playCurrentVideo());
     }
   } catch (err) {
     console.error('Failed to load feed:', err);
   } finally {
     isLoading.value = false;
+  }
+};
+
+const findVideoById = async (videoId: number) => {
+  try {
+    let cursor = 0;
+    const maxAttempts = 5;
+    for (let i = 0; i < maxAttempts; i++) {
+      let response;
+      switch (feedType.value) {
+        case 'hot':
+          response = await feedAPI.getHot(10);
+          break;
+        case 'latest':
+          response = await feedAPI.getLatest(cursor, 10);
+          cursor += 10;
+          break;
+        case 'following':
+          response = await feedAPI.getFollowing(cursor, 10);
+          cursor += 10;
+          break;
+      }
+      
+      const newItems = response.items
+        .filter((item: any) => !allItems.value.some(existing => existing.video_id === item.video_id))
+        .map((item: any) => ({
+          ...item,
+          is_liked: item.is_liked || false,
+          is_following: item.is_following || false
+        }));
+      
+      allItems.value = [...allItems.value, ...newItems];
+      
+      const targetIndex = allItems.value.findIndex(item => item.video_id === videoId);
+      if (targetIndex !== -1) {
+        currentIndex.value = targetIndex;
+        return;
+      }
+      
+      if (newItems.length === 0) break;
+    }
+  } catch (err) {
+    console.error('Failed to find video:', err);
   }
 };
 
@@ -162,6 +268,7 @@ const handleLike = async (videoId: number) => {
         item.like_count = response.like_count;
         item.is_liked = true;
       });
+      reportAction(videoId, 'like');
     }
   } catch (err) {
     console.error('Like error:', err);
@@ -206,12 +313,24 @@ const closeComments = () => {
   comments.value = [];
 };
 
-const loadComments = async (videoId: number) => {
+const loadComments = async (videoId: number, limit = 20, page = 1) => {
   try {
-    const response = await commentAPI.list(videoId, 1, 20);
+    const response = await commentAPI.list(videoId, page, limit);
     comments.value = response.comments;
   } catch (err) {
     console.error('Load comments error:', err);
+  }
+};
+
+const openCommentsWithHighlight = async (videoId: number, commentId: number) => {
+  highlightCommentId.value = commentId;
+  commentsVideoId.value = videoId;
+  showComments.value = true;
+  await loadComments(videoId, 100, 1);
+  await nextTick();
+  const el = document.getElementById(`comment-${commentId}`);
+  if (el) {
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 };
 
@@ -221,6 +340,7 @@ const submitComment = async () => {
     await commentAPI.create(commentsVideoId.value, newComment.value);
     newComment.value = '';
     await loadComments(commentsVideoId.value);
+    reportAction(commentsVideoId.value, 'comment');
     const item = allItems.value.find(i => i.video_id === commentsVideoId.value);
     if (item) {
       item.comment_count++;
@@ -237,6 +357,7 @@ const handleVideoPlay = async (videoId: number) => {
     if (item) {
       item.view_count++;
     }
+    reportAction(videoId, 'play');
   } catch (err) {
     console.error('Report view error:', err);
   }
@@ -405,8 +526,48 @@ const isCurrentVideo = (index: number) => {
   return index === currentIndex.value;
 };
 
+const WINDOW_RADIUS = 1;
+const renderedItems = computed(() => {
+  const total = allItems.value.length;
+  if (total === 0) return [];
+
+  const start = Math.max(0, currentIndex.value - WINDOW_RADIUS);
+  const end = Math.min(total - 1, currentIndex.value + WINDOW_RADIUS);
+
+  const result: Array<{ item: FeedItem; index: number }> = [];
+  for (let i = start; i <= end; i++) {
+    result.push({ item: allItems.value[i], index: i });
+  }
+  return result;
+});
+
+const handleVideoIdParam = () => {
+  const videoId = route.query.video_id;
+  const commentId = route.query.comment_id;
+  if (videoId) {
+    const videoIdNum = parseInt(videoId as string);
+    if (!isNaN(videoIdNum) && videoIdNum > 0) {
+      const commentIdNum = commentId ? parseInt(commentId as string) : 0;
+      loadFeed('hot', videoIdNum).then(() => {
+        if (!isNaN(commentIdNum) && commentIdNum > 0) {
+          openCommentsWithHighlight(videoIdNum, commentIdNum);
+        }
+      });
+      // 清除URL参数，避免重复处理
+      router.replace({ query: {} });
+      return true;
+    }
+  }
+  return false;
+};
+
 onMounted(() => {
-  loadFeed('hot');
+  // 检查URL参数中的video_id
+  const handled = handleVideoIdParam();
+  if (!handled) {
+    loadFeed('hot');
+  }
+  
   window.addEventListener('resize', handleResize);
   
   const handleKeydown = (e: KeyboardEvent) => {
@@ -462,6 +623,9 @@ onMounted(() => {
         <h1 class="logo">🎵 抖音</h1>
       </div>
       <div class="header-right">
+        <button class="icon-btn" title="AI 找视频" @click="router.push('/chat')">
+          <Sparkles :size="24" />
+        </button>
         <button class="icon-btn" @click="router.push('/search')">
           <Search :size="24" />
         </button>
@@ -484,83 +648,87 @@ onMounted(() => {
     >
       <div class="video-stack">
         <div 
-          v-for="(item, index) in allItems" 
-          :key="item.video_id"
+          v-for="entry in renderedItems" 
+          :key="entry.item.video_id"
           class="video-card"
           :class="{ 
-            'active': isCurrentVideo(index),
-            'above': index < currentIndex,
-            'below': index > currentIndex
+            'active': isCurrentVideo(entry.index),
+            'above': entry.index < currentIndex,
+            'below': entry.index > currentIndex
           }"
         >
           <div class="video-wrapper" @click="handleVideoClick">
             <video 
-              :src="item.video_url" 
-              class="video-player"
-              :data-video-id="item.video_id"
-              :class="{ 'current-video': isCurrentVideo(index) }"
+              v-if="isCurrentVideo(entry.index)"
+              :src="entry.item.video_url" 
+              class="video-player current-video"
+              :data-video-id="entry.item.video_id"
               loop
               muted
               playsinline
-              :poster="item.cover_url"
+              preload="auto"
+              :poster="entry.item.cover_url"
             ></video>
+            <div 
+              v-else 
+              class="video-poster" 
+              :style="{ backgroundImage: `url(${entry.item.cover_url})` }"
+            ></div>
             
-            <div v-if="showPlayButton && isCurrentVideo(index)" class="play-button-overlay">
+            <div v-if="showPlayButton && isCurrentVideo(entry.index)" class="play-button-overlay">
               <button class="play-pause-btn" @click.stop="toggleCurrentVideo">
                 <Play v-if="!isPlaying" :size="48" />
                 <Pause v-else :size="48" />
               </button>
-            </div>
-            
-            <div class="video-overlay">
-              <div class="video-info">
-                <h3>{{ item.title }}</h3>
-                <p class="description">{{ item.description }}</p>
-                <div class="tags">
-                  <span v-for="tag in item.tags.split(',')" :key="tag" class="tag">#{{ tag }}</span>
-                </div>
-              </div>
             </div>
           </div>
 
           <div class="video-sidebar">
             <button 
               class="sidebar-btn avatar-btn" 
-              @click.stop="router.push(`/profile/${item.account_id}`)"
+              @click.stop="router.push(`/profile/${entry.item.account_id}`)"
             >
               <img 
-                v-if="item.avatar_url" 
-                :src="item.avatar_url" 
+                v-if="entry.item.avatar_url" 
+                :src="entry.item.avatar_url" 
                 class="avatar" 
-                :alt="item.username"
+                :alt="entry.item.username"
+                loading="lazy"
               />
-              <div v-else class="avatar-placeholder">{{ item.username.charAt(0) }}</div>
+              <div v-else class="avatar-placeholder">{{ entry.item.username.charAt(0) }}</div>
             </button>
-            <p class="username">{{ item.username }}</p>
+            <p class="username">{{ entry.item.username }}</p>
             <button 
               class="sidebar-btn follow-btn" 
-              :class="{ following: item.is_following }"
-              @click.stop="handleFollow(item.account_id)"
+              :class="{ following: entry.item.is_following }"
+              @click.stop="handleFollow(entry.item.account_id)"
             >
-              {{ item.is_following ? '已关注' : '+ 关注' }}
+              {{ entry.item.is_following ? '已关注' : '+ 关注' }}
             </button>
 
             <div class="actions">
-              <button class="sidebar-btn action-btn" @click.stop="handleLike(item.video_id)">
-                <Heart :size="28" :class="{ liked: item.is_liked }" />
-                <span>{{ formatNumber(item.like_count) }}</span>
+              <button class="sidebar-btn action-btn" @click.stop="handleLike(entry.item.video_id)">
+                <Heart :size="28" :class="{ liked: entry.item.is_liked }" />
+                <span>{{ formatNumber(entry.item.like_count) }}</span>
               </button>
 
-              <button class="sidebar-btn action-btn" @click.stop="openComments(item.video_id)">
+              <button class="sidebar-btn action-btn" @click.stop="openComments(entry.item.video_id)">
                 <MessageCircle :size="28" />
-                <span>{{ formatNumber(item.comment_count) }}</span>
+                <span>{{ formatNumber(entry.item.comment_count) }}</span>
               </button>
             </div>
           </div>
 
           <div class="video-footer">
+            <div class="video-info">
+              <h3 class="video-title">{{ entry.item.title }}</h3>
+              <p class="video-description">{{ entry.item.description }}</p>
+              <div class="video-tags">
+                <span v-for="tag in entry.item.tags.split(',').filter(t => t.trim())" :key="tag" class="video-tag">#{{ tag }}</span>
+              </div>
+            </div>
             <div class="view-count">
-              <span>{{ formatNumber(item.view_count) }} 播放</span>
+              <span>{{ formatNumber(entry.item.view_count) }} 播放</span>
             </div>
           </div>
         </div>
@@ -589,6 +757,14 @@ onMounted(() => {
         <Search :size="24" />
         <span>搜索</span>
       </button>
+      <button class="nav-item" @click="router.push('/mall')">
+        <Store :size="24" />
+        <span>商城</span>
+      </button>
+      <button class="nav-item" @click="router.push('/game')">
+        <Gamepad2 :size="24" />
+        <span>游戏</span>
+      </button>
       <button class="nav-item upload-btn" @click="router.push('/upload')">
         <PlusCircle :size="24" />
       </button>
@@ -599,6 +775,10 @@ onMounted(() => {
       <button class="nav-item" @click="userStore.isLoggedIn() ? router.push(`/profile/${userStore.accountId}`) : router.push('/login')">
         <User :size="24" />
         <span>我</span>
+      </button>
+      <button v-if="userStore.isAdmin()" class="nav-item admin-btn" @click="router.push('/admin/moderation')">
+        <ShieldCheck :size="24" />
+        <span>审核</span>
       </button>
     </nav>
 
@@ -613,12 +793,23 @@ onMounted(() => {
             v-for="comment in comments" 
             :key="comment.id" 
             class="comment-item"
+            :id="`comment-${comment.id}`"
+            :class="{ 'highlight-comment': comment.id === highlightCommentId }"
           >
             <div class="comment-avatar">{{ comment.username?.charAt(0) || '?' }}</div>
             <div class="comment-content">
               <div class="comment-header">
                 <span class="comment-username">{{ comment.username }}</span>
                 <span class="comment-time">{{ formatTime(comment.created_at) }}</span>
+                <button
+                  v-if="isVideoOwner && comment.account_id !== userStore.accountId"
+                  class="ai-reply-btn"
+                  :disabled="aiReplyLoading === comment.id"
+                  @click="suggestReply(comment)"
+                >
+                  <Sparkles :size="12" />
+                  {{ aiReplyLoading === comment.id ? '生成中…' : 'AI 回复' }}
+                </button>
               </div>
               <p>{{ comment.content }}</p>
             </div>
@@ -702,6 +893,13 @@ onMounted(() => {
   color: #fff;
   cursor: pointer;
   padding: 8px;
+  border-radius: 50%;
+  transition: all 0.2s ease;
+}
+
+.icon-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: scale(1.1);
 }
 
 .feed-container {
@@ -758,6 +956,14 @@ onMounted(() => {
   object-fit: cover;
 }
 
+.video-poster {
+  width: 100%;
+  height: 100%;
+  background-size: cover;
+  background-position: center;
+  background-color: #1a1a1a;
+}
+
 .play-button-overlay {
   position: absolute;
   top: 0;
@@ -790,44 +996,6 @@ onMounted(() => {
   transform: scale(1.1);
 }
 
-.video-overlay {
-  position: absolute;
-  bottom: 120px;
-  left: 16px;
-  right: 80px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.8));
-  padding: 20px 16px;
-}
-
-.video-info {
-  color: #fff;
-}
-
-.video-info h3 {
-  font-size: 18px;
-  margin: 0 0 8px 0;
-}
-
-.description {
-  font-size: 14px;
-  margin: 0 0 12px 0;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.tag {
-  font-size: 12px;
-  color: #00f5ff;
-}
-
 .video-sidebar {
   position: absolute;
   right: 16px;
@@ -847,6 +1015,12 @@ onMounted(() => {
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  transition: all 0.2s ease;
+}
+
+.sidebar-btn:hover {
+  transform: scale(1.1);
+  filter: brightness(1.2);
 }
 
 .avatar-btn {
@@ -884,11 +1058,21 @@ onMounted(() => {
   padding: 6px 12px;
   border-radius: 20px;
   font-size: 12px;
-  font-weight: bold;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.follow-btn:hover {
+  transform: scale(1.05);
+  opacity: 0.9;
 }
 
 .follow-btn.following {
   background: rgba(255, 255, 255, 0.2);
+}
+
+.follow-btn.following:hover {
+  background: rgba(255, 255, 255, 0.3);
 }
 
 .actions {
@@ -913,8 +1097,49 @@ onMounted(() => {
   position: absolute;
   bottom: 16px;
   left: 16px;
-  color: rgba(255, 255, 255, 0.7);
+  right: 80px;
+  color: #fff;
+}
+
+.video-footer .video-info {
+  margin-bottom: 12px;
+}
+
+.video-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 6px 0;
+  line-height: 1.4;
+}
+
+.video-description {
+  font-size: 14px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.85);
+  margin: 0 0 8px 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.5;
+}
+
+.video-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.video-tag {
+  font-size: 13px;
+  color: #00d4ff;
+  font-weight: 400;
+}
+
+.view-count {
   font-size: 12px;
+  color: rgba(255, 255, 255, 0.7);
+  font-weight: 500;
 }
 
 .loading-more {
@@ -1006,9 +1231,22 @@ onMounted(() => {
   color: #999;
   cursor: pointer;
   font-size: 10px;
+  padding: 6px 12px;
+  border-radius: 20px;
+  transition: all 0.2s ease;
+}
+
+.nav-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  transform: scale(1.05);
 }
 
 .nav-item.active {
+  color: #ff2d55;
+}
+
+.nav-item.active:hover {
   color: #ff2d55;
 }
 
@@ -1096,6 +1334,14 @@ onMounted(() => {
   display: flex;
   gap: 12px;
   margin-bottom: 16px;
+  transition: background 0.3s ease;
+}
+
+.comment-item.highlight-comment {
+  background: rgba(255, 45, 85, 0.12);
+  border-radius: 12px;
+  padding: 8px;
+  margin: 0 -8px 16px -8px;
 }
 
 .comment-avatar {
@@ -1128,6 +1374,25 @@ onMounted(() => {
 .comment-time {
   font-size: 12px;
   color: #666;
+}
+
+.ai-reply-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 45, 85, 0.35);
+  border-radius: 999px;
+  background: rgba(255, 45, 85, 0.12);
+  color: #ff7a95;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ai-reply-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .comments-input {

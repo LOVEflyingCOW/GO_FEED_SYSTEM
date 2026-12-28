@@ -6,9 +6,30 @@ import (
 	"gorm.io/gorm"
 )
 
+// VideoRepo 定义视频仓库接口，用于解耦具体实现
+type VideoRepo interface {
+	CreateVideo(ctx context.Context, video *Video) error
+	FindByID(ctx context.Context, id uint) (*Video, error)
+	FindByAccountID(ctx context.Context, accountID uint, page, limit int) ([]*Video, int64, error)
+	DeleteVideo(ctx context.Context, id uint) error
+	UpdateVideo(ctx context.Context, id uint, updates map[string]interface{}) error
+	IncreaseViewCount(ctx context.Context, videoID uint) error
+	IncreaseLikeCount(ctx context.Context, videoID uint) error
+	DecreaseLikeCount(ctx context.Context, videoID uint) error
+	IncreaseCommentCount(ctx context.Context, videoID uint) error
+	DecreaseCommentCount(ctx context.Context, videoID uint) error
+	FindLatest(ctx context.Context, limit int) ([]*Video, error)
+	FindByAccountIDs(ctx context.Context, accountIDs []uint, limit, offset int) ([]*Video, error)
+	FindByTag(ctx context.Context, tag string, limit, offset int) ([]*Video, error)
+	Search(ctx context.Context, keyword string, limit, offset int) ([]*Video, error)
+	FindByIDs(ctx context.Context, ids []uint) ([]*Video, error)
+}
+
 type VideoRepository struct {
 	db *gorm.DB
 }
+
+var _ VideoRepo = (*VideoRepository)(nil)
 
 func NewVideoRepository(db *gorm.DB) *VideoRepository {
 	return &VideoRepository{db: db}
@@ -86,7 +107,11 @@ func (vr *VideoRepository) DecreaseCommentCount(ctx context.Context, videoID uin
 
 func (vr *VideoRepository) FindLatest(ctx context.Context, limit int) ([]*Video, error) {
 	var videos []*Video
-	err := vr.db.WithContext(ctx).Order("created_at DESC").Limit(limit).Find(&videos).Error
+	err := vr.db.WithContext(ctx).
+		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
+		Order("created_at DESC").
+		Limit(limit).
+		Find(&videos).Error
 	return videos, err
 }
 
@@ -95,6 +120,7 @@ func (vr *VideoRepository) FindByAccountIDs(ctx context.Context, accountIDs []ui
 	var videos []*Video
 	err := vr.db.WithContext(ctx).
 		Where("author_id IN ?", accountIDs).
+		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
 		Order("created_at DESC").
 		Offset(offset).
 		Limit(limit).
@@ -111,6 +137,7 @@ func (vr *VideoRepository) FindByTag(ctx context.Context, tag string, limit, off
 			tag+",%",      // 标签在开头
 			"%,"+tag+",%", // 标签在中间
 			"%,"+tag).     // 标签在结尾
+		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
 		Order("created_at DESC").
 		Offset(offset).
 		Limit(limit).
@@ -126,6 +153,7 @@ func (vr *VideoRepository) Search(ctx context.Context, keyword string, limit, of
 			"%"+keyword+"%",
 			"%"+keyword+"%",
 			"%"+keyword+"%").
+		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
 		Order("created_at DESC").
 		Offset(offset).
 		Limit(limit).
@@ -139,6 +167,9 @@ func (vr *VideoRepository) FindByIDs(ctx context.Context, ids []uint) ([]*Video,
 	if len(ids) == 0 {
 		return videos, nil
 	}
-	err := vr.db.WithContext(ctx).Where("id IN ?", ids).Find(&videos).Error
+	err := vr.db.WithContext(ctx).
+		Where("id IN ?", ids).
+		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
+		Find(&videos).Error
 	return videos, err
 }

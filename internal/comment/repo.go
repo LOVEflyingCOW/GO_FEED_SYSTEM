@@ -6,10 +6,23 @@ import (
 	"gorm.io/gorm"
 )
 
+// CommentRepo 定义评论仓库接口，用于解耦具体实现
+type CommentRepo interface {
+	CreateComment(ctx context.Context, comment *Comment) error
+	FindByID(ctx context.Context, id uint) (*Comment, error)
+	FindByVideoID(ctx context.Context, videoID uint, page, limit int) ([]*Comment, int64, error)
+	DeleteComment(ctx context.Context, id uint) error
+	CountByVideoID(ctx context.Context, videoID uint) (int64, error)
+	FindByAccountID(ctx context.Context, accountID uint, page, limit int) ([]*Comment, int64, error)
+	FindByIDs(ctx context.Context, ids []uint) ([]*Comment, error)
+}
+
 // CommentRepository 评论数据访问层
 type CommentRepository struct {
 	db *gorm.DB
 }
+
+var _ CommentRepo = (*CommentRepository)(nil)
 
 // NewCommentRepository 创建评论Repository实例
 func NewCommentRepository(db *gorm.DB) *CommentRepository {

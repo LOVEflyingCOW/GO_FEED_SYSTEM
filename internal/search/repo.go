@@ -2,9 +2,11 @@ package search
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type SearchHistory struct {
@@ -27,7 +29,28 @@ func (sr *SearchRepository) RecordSearch(ctx context.Context, accountID uint, ke
 		AccountID: accountID,
 		Keyword:   keyword,
 	}
-	return sr.db.WithContext(ctx).Create(history).Error
+
+	// 记录搜索历史
+	if err := sr.db.WithContext(ctx).Create(history).Error; err != nil {
+		return err
+	}
+
+	// 更新热门搜索统计（持久化）
+	return sr.updateHotSearch(ctx, keyword)
+}
+
+// updateHotSearch 更新热门搜索统计：使用数据库原子 upsert，避免读改写竞态
+func (sr *SearchRepository) updateHotSearch(ctx context.Context, keyword string) error {
+	return sr.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "keyword"}},
+		DoUpdates: clause.Assignments(map[string]interface{}{
+			"count":      gorm.Expr("count + ?", 1),
+			"updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
+		}),
+	}).Create(&HotSearch{
+		Keyword: keyword,
+		Count:   1,
+	}).Error
 }
 
 func (sr *SearchRepository) GetSearchHistory(ctx context.Context, accountID uint, limit int) ([]string, error) {
@@ -42,9 +65,16 @@ func (sr *SearchRepository) GetSearchHistory(ctx context.Context, accountID uint
 		return nil, err
 	}
 
+	// 去重，保持最新的在前
+	seen := make(map[string]bool)
 	keywords := make([]string, 0, len(histories))
+
 	for _, h := range histories {
-		keywords = append(keywords, h.Keyword)
+		lowerKeyword := strings.ToLower(h.Keyword)
+		if !seen[lowerKeyword] {
+			seen[lowerKeyword] = true
+			keywords = append(keywords, h.Keyword)
+		}
 	}
 
 	return keywords, nil
@@ -57,30 +87,24 @@ func (sr *SearchRepository) ClearSearchHistory(ctx context.Context, accountID ui
 }
 
 func (sr *SearchRepository) GetHotSearches(ctx context.Context, limit int) ([]HotSearchItem, error) {
-	var results []struct {
-		Keyword string
-		Count   int64
-	}
+	var hotSearches []HotSearch
 
 	err := sr.db.WithContext(ctx).
-		Model(&SearchHistory{}).
-		Select("keyword, COUNT(*) as count").
-		Group("keyword").
 		Order("count DESC").
 		Limit(limit).
-		Scan(&results).Error
+		Find(&hotSearches).Error
 
 	if err != nil {
 		return nil, err
 	}
 
-	hotSearches := make([]HotSearchItem, 0, len(results))
-	for _, r := range results {
-		hotSearches = append(hotSearches, HotSearchItem{
-			Keyword: r.Keyword,
-			Count:   r.Count,
+	result := make([]HotSearchItem, 0, len(hotSearches))
+	for _, hs := range hotSearches {
+		result = append(result, HotSearchItem{
+			Keyword: hs.Keyword,
+			Count:   hs.Count,
 		})
 	}
 
-	return hotSearches, nil
+	return result, nil
 }

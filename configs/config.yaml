@@ -2,27 +2,130 @@ server:
   port: 8081
 
 jwt:
-  secret: e8c9e3a7f2a6d47bf8c9a02b02b3e4d5f67890abcdef1234567890abcdef
+  # 生产部署时必须通过环境变量 JWT_SECRET 覆盖；此处留空后服务启动将拒绝放行
+  secret: ""
 
 database:
   host: localhost
   port: 3307
   user: root
-  password: 123456
+  password: "123456"
   dbname: feedsystem
 
 redis:
   host: localhost
   port: 6379
-  password: 123456
+  password: "123456"
   db: 0
 
 rabbitmq:
   host: localhost
   port: 5672
   username: admin
-  password: password123
+  password: "password123"
 
 storage:
   upload_dir: ./uploads
   base_url: http://localhost:8081/uploads
+
+elasticsearch:
+  addresses:
+    - http://localhost:9200
+  username: ""
+  password: ""
+  index: feedsystem_videos
+
+media:
+  enabled: true
+  ffmpeg_path: ""
+  output_dir: ./uploads/hls
+  enable_hls: true
+  enable_dash: true
+  segment_time: 4
+  renditions:
+    - "360"
+    - "720"
+    - "1080"
+  watermark_text: ""
+  watermark_font: ""
+  max_concurrent: 2
+
+# AI 能力开关：默认关闭，开启后默认 mock；本机有 Ollama 时改为 ollama
+ai:
+  enabled: false
+  provider: mock
+  base_url: http://127.0.0.1:11434/v1
+  api_key: ""
+  chat_model: qwen2.5:7b
+  vl_model: qwen2.5vl:7b
+  embed_model: nomic-embed-text
+  timeout_seconds: 8
+  stream_timeout_seconds: 60
+  # 视觉分析比文本慢，单独给足超时；Worker 外层还会再套一层总超时
+  analysis_timeout_seconds: 90
+  # 可靠性：瞬时失败重试 2 次，退避从 200ms 开始，最多 4 个并发模型调用
+  max_retries: 2
+  retry_backoff_ms: 200
+  max_concurrent: 4
+  # 混合检索：RRF k 与两路权重；结果缓存秒数（0 关闭，含空结果缓存）
+  retrieval_rrf_k: 60
+  retrieval_keyword_weight: 1.0
+  retrieval_vector_weight: 1.0
+  retrieval_cache_seconds: 30
+  # 同义词扩展：命中 key 时把同义词追加到检索词，改善口语化查询召回
+  retrieval_synonyms:
+    - "露营:野营,帐篷,户外"
+    - "健身:锻炼,训练,增肌"
+    - "美食:好吃,探店,家常菜"
+    - "编程:代码,开发,写程序"
+  # 画像行为权重：可覆盖默认值，未列出的动作沿用内置默认
+  # 默认：曝光 0.2 / 播放 1.0 / 完播 2.5 / 点赞 3.0 / 评论 3.5 / 不喜欢 -4.0 / 举报 -6.0
+  profile_action_weights:
+    impression: 0.2
+    play: 1.0
+    complete: 2.5
+    like: 3.0
+    comment: 3.5
+    dislike: -4.0
+    report: -6.0
+  # 连续失败 5 次打开熔断，30 秒后放行一个探测请求
+  circuit_failure_threshold: 5
+  circuit_cooldown_seconds: 30
+  # 首页个性化重排：默认关闭，开启后画像缺失或模型失败均回退基线顺序
+  rerank_enabled: false
+  # 重排窗口与延迟预算：默认 20 条覆盖首屏，最多可扩到 100；超时立即回退基线
+  rerank_top_n: 20
+  rerank_timeout_ms: 250
+  # 后处理：同作者最多连续 2 条、第 3 位保留探索位；0 表示关闭
+  rerank_diversity_window: 0
+  rerank_explore_position: 0
+  # 在线实验：进入重排实验组的账号比例；100 全量，调小可灰度，设为 0 等价全量回滚
+  rerank_experiment_percent: 100
+  # 向量索引后端：local（进程内，默认）或 elasticsearch（dense_vector kNN）
+  # ES 连接失败时启动自动回退 local，检索不中断
+  vector_backend: local
+  # 维度推荐的维度定义文件（.yaml / .json）；留空使用内置 50+ 维度
+  # 文件格式示例：
+  #   dimensions:
+  #     - key: custom_sport
+  #       name: 极限运动
+  #       keywords: [极限运动, 跳伞, skydiving]
+  taxonomy_file: ""
+  # ES 向量索引名，留空时使用 <elasticsearch.index>_vectors
+  vector_index: ""
+  # 内容分析时抽取的关键帧数量（与封面一起送 VL 模型）；0 关闭，仅用封面
+  keyframe_count: 3
+  # 成本核算：按模型配置每千 token 单价，未命中用默认单价
+  cost_currency: USD
+  default_prompt_price_per_1k: 0.0
+  default_completion_price_per_1k: 0.0
+  model_prices:
+    qwen2.5:7b:
+      prompt_per_1k: 0.0
+      completion_per_1k: 0.0
+    qwen2.5vl:7b:
+      prompt_per_1k: 0.0
+      completion_per_1k: 0.0
+  # 日预算（与单价同币种）；0 表示不限制，达到警告比例后 /metrics 返回告警
+  daily_budget: 0
+  budget_warn_percent: 80

@@ -8,9 +8,11 @@ export const useUserStore = defineStore('user', () => {
   const refreshToken = ref(localStorage.getItem('refresh_token') || '')
   const accountId = ref(parseInt(localStorage.getItem('account_id') || '0'))
   const usernameStore = ref(localStorage.getItem('username') || '')
+  const roleStore = ref(localStorage.getItem('role') || '')
   const profile = ref<Profile | null>(null)
 
   const isLoggedIn = () => !!token.value && accountId.value > 0
+  const isAdmin = () => roleStore.value === 'admin'
 
   const login = async (username: string, password: string) => {
     const res: LoginResponse = await accountAPI.login(username, password)
@@ -18,10 +20,12 @@ export const useUserStore = defineStore('user', () => {
     refreshToken.value = res.refresh_token
     accountId.value = res.account_id
     usernameStore.value = res.username
+    roleStore.value = res.role || ''
     localStorage.setItem('token', res.token)
     localStorage.setItem('refresh_token', res.refresh_token)
     localStorage.setItem('account_id', res.account_id.toString())
     localStorage.setItem('username', res.username)
+    localStorage.setItem('role', res.role || '')
   }
 
   const logout = async () => {
@@ -33,11 +37,13 @@ export const useUserStore = defineStore('user', () => {
       refreshToken.value = ''
       accountId.value = 0
       usernameStore.value = ''
+      roleStore.value = ''
       profile.value = null
       localStorage.removeItem('token')
       localStorage.removeItem('refresh_token')
       localStorage.removeItem('account_id')
       localStorage.removeItem('username')
+      localStorage.removeItem('role')
     }
   }
 
@@ -58,8 +64,10 @@ export const useUserStore = defineStore('user', () => {
     refreshToken,
     accountId,
     username: usernameStore,
+    role: roleStore,
     profile,
     isLoggedIn,
+    isAdmin,
     login,
     logout,
     refresh,

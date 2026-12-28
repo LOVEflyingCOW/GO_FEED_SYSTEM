@@ -10,6 +10,7 @@ type Account struct {
 	RefreshToken string `json:"-"`                                             // 刷新Token，不返回给前端
 	AvatarURL    string `gorm:"type:varchar(512)" json:"avatar_url,omitempty"` // 头像URL
 	Bio          string `gorm:"type:varchar(255)" json:"bio,omitempty"`        // 个人简介
+	Role         string `gorm:"type:varchar(32);default:user" json:"role"`     // 角色：user / admin
 }
 
 // CreateAccountRequest 注册请求参数
@@ -49,7 +50,6 @@ type FindByUsernameResponse struct {
 
 // ChangePasswordRequest 修改密码请求
 type ChangePasswordRequest struct {
-	Username    string `json:"username"`     // 用户名
 	OldPassword string `json:"old_password"` // 旧密码
 	NewPassword string `json:"new_password"` // 新密码
 }
@@ -66,6 +66,7 @@ type LoginResponse struct {
 	RefreshToken string `json:"refresh_token"` // 刷新凭证
 	AccountID    uint   `json:"account_id"`    // 用户ID
 	Username     string `json:"username"`      // 用户名
+	Role         string `json:"role"`          // 角色
 }
 
 // UpdateProfileRequest 更新个人资料请求

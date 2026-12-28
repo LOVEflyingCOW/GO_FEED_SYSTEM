@@ -2,17 +2,21 @@ package middleware
 
 import (
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
+const rateLimitMaxKeys = 10000
+
 type rateLimiter struct {
 	mu       sync.Mutex
 	requests map[string][]time.Time
 	limit    int
 	window   time.Duration
+	maxKeys  int
 }
 
 func newRateLimiter(limit int, window time.Duration) *rateLimiter {
@@ -20,6 +24,7 @@ func newRateLimiter(limit int, window time.Duration) *rateLimiter {
 		requests: make(map[string][]time.Time),
 		limit:    limit,
 		window:   window,
+		maxKeys:  rateLimitMaxKeys,
 	}
 }
 
@@ -30,12 +35,15 @@ func (rl *rateLimiter) allow(key string) bool {
 	now := time.Now()
 	windowStart := now.Add(-rl.window)
 
-	requests, exists := rl.requests[key]
-	if !exists {
+	requests := rl.requests[key]
+	if requests == nil {
+		if len(rl.requests) >= rl.maxKeys {
+			rl.sweepLocked(windowStart)
+		}
 		requests = []time.Time{}
 	}
 
-	filtered := []time.Time{}
+	filtered := requests[:0]
 	for _, t := range requests {
 		if t.After(windowStart) {
 			filtered = append(filtered, t)
@@ -48,11 +56,37 @@ func (rl *rateLimiter) allow(key string) bool {
 	return len(filtered) <= rl.limit
 }
 
+func (rl *rateLimiter) sweepLocked(windowStart time.Time) {
+	for k, v := range rl.requests {
+		if len(v) == 0 || v[len(v)-1].Before(windowStart) {
+			delete(rl.requests, k)
+		}
+	}
+}
+
 func RateLimitMiddleware(limit int, window time.Duration) gin.HandlerFunc {
 	rl := newRateLimiter(limit, window)
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
 		if !rl.allow(ip) {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many requests"})
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// AccountRateLimitMiddleware 按登录账号限流，避免单个用户耗尽模型配额。
+// 未登录请求退回按 IP 限流；调用方通常已经先挂了 RequireAuth。
+func AccountRateLimitMiddleware(limit int, window time.Duration) gin.HandlerFunc {
+	rl := newRateLimiter(limit, window)
+	return func(c *gin.Context) {
+		key := c.ClientIP()
+		if accountID, err := GetAccountID(c); err == nil {
+			key = "account:" + strconv.FormatUint(uint64(accountID), 10)
+		}
+		if !rl.allow(key) {
 			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many requests"})
 			c.Abort()
 			return

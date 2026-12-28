@@ -3,6 +3,7 @@ package like
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -14,18 +15,63 @@ import (
 	"gorm.io/gorm"
 )
 
-type LikeService struct {
-	likeRepository  *LikeRepository
-	videoRepository *video.VideoRepository
-	cache           *redis.Client
+const (
+	likeLockTTL     = 2 * time.Second
+	likeLockRetries = 2
+	likeCountTTL    = 10 * time.Minute
+)
+
+// LikePublisher 点赞消息发布接口，用于将点赞写操作异步解耦到消息队列
+type LikePublisher interface {
+	PublishLike(accountID, videoID uint) error
+	PublishUnlike(accountID, videoID uint) error
 }
 
-func NewLikeService(likeRepository *LikeRepository, videoRepository *video.VideoRepository, cache *redis.Client) *LikeService {
+type LikeService struct {
+	likeRepository  LikeRepo
+	videoRepository video.VideoRepo
+	cache           *redis.Client
+	publisher       LikePublisher
+}
+
+func NewLikeService(likeRepository LikeRepo, videoRepository video.VideoRepo, cache *redis.Client) *LikeService {
 	return &LikeService{
 		likeRepository:  likeRepository,
 		videoRepository: videoRepository,
 		cache:           cache,
 	}
+}
+
+// SetPublisher 注入消息发布器；未注入时点赞写操作走同步路径
+func (ls *LikeService) SetPublisher(p LikePublisher) {
+	ls.publisher = p
+}
+
+// acquireLikeLock 获取点赞分布式锁，返回释放函数；cache 未配置时返回 nil
+func (ls *LikeService) acquireLikeLock(ctx context.Context, accountID, videoID uint) (func(), error) {
+	if ls.cache == nil {
+		return nil, nil
+	}
+
+	lockKey := ls.cache.Key("like:lock:%d:%d", accountID, videoID)
+	token := fmt.Sprintf("%d-%d-%d", accountID, videoID, time.Now().UnixNano())
+
+	ok, err := ls.cache.Lock(ctx, lockKey, token, likeLockTTL, likeLockRetries)
+	if err != nil {
+		logger.Warn("LikeService", "failed to acquire like lock: %v", err)
+		return nil, err
+	}
+	if !ok {
+		return nil, apierror.ErrSystemBusy
+	}
+
+	return func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		if err := ls.cache.Unlock(unlockCtx, lockKey, token); err != nil {
+			logger.Warn("LikeService", "failed to release like lock: %v", err)
+		}
+	}, nil
 }
 
 // LikeVideo 点赞视频
@@ -37,6 +83,14 @@ func (ls *LikeService) LikeVideo(ctx context.Context, accountID, videoID uint) (
 			return nil, apierror.ErrVideoNotFound
 		}
 		return nil, err
+	}
+
+	unlock, err := ls.acquireLikeLock(ctx, accountID, videoID)
+	if err != nil {
+		return nil, err
+	}
+	if unlock != nil {
+		defer unlock()
 	}
 
 	// 判断用户是否已经点过赞
@@ -71,11 +125,14 @@ func (ls *LikeService) LikeVideo(ctx context.Context, accountID, videoID uint) (
 		logger.Warn("LikeService", "failed to increase like count: %v", err)
 	}
 
-	// Redis 缓存点赞数 +1
+	// Redis 缓存点赞数 +1（写前回填，避免缓存过期后从 0 起计数）
 	if ls.cache != nil {
+		ls.ensureLikeCount(ctx, videoID)
 		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-		defer cancel()
-		_ = ls.cache.Incr(cacheCtx, ls.cache.Key("video:%d:likes", videoID))
+		key := ls.cache.Key("video:%d:likes", videoID)
+		_ = ls.cache.Incr(cacheCtx, key)
+		_ = ls.cache.Expire(cacheCtx, key, likeCountTTL)
+		cancel()
 	}
 
 	// 返回最新点赞数
@@ -89,6 +146,14 @@ func (ls *LikeService) LikeVideo(ctx context.Context, accountID, videoID uint) (
 
 // UnlikeVideo 取消点赞
 func (ls *LikeService) UnlikeVideo(ctx context.Context, accountID, videoID uint) (*LikeResponse, error) {
+	unlock, err := ls.acquireLikeLock(ctx, accountID, videoID)
+	if err != nil {
+		return nil, err
+	}
+	if unlock != nil {
+		defer unlock()
+	}
+
 	if err := ls.likeRepository.DeleteLike(ctx, accountID, videoID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, apierror.ErrLikeNotFound
@@ -100,10 +165,14 @@ func (ls *LikeService) UnlikeVideo(ctx context.Context, accountID, videoID uint)
 		logger.Warn("LikeService", "failed to decrease like count: %v", err)
 	}
 
+	// Redis 缓存点赞数 -1（写前回填，避免缓存过期后从 0 起计数）
 	if ls.cache != nil {
+		ls.ensureLikeCount(ctx, videoID)
 		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-		defer cancel()
-		_ = ls.cache.Decr(cacheCtx, ls.cache.Key("video:%d:likes", videoID))
+		key := ls.cache.Key("video:%d:likes", videoID)
+		_ = ls.cache.Decr(cacheCtx, key)
+		_ = ls.cache.Expire(cacheCtx, key, likeCountTTL)
+		cancel()
 	}
 
 	likeCount, _ := ls.likeRepository.CountByVideoID(ctx, videoID)
@@ -115,6 +184,120 @@ func (ls *LikeService) UnlikeVideo(ctx context.Context, accountID, videoID uint)
 	}, nil
 }
 
+// currentLikeCount 优先从 Redis 读取点赞数，缓存未命中或不可用时回退数据库
+func (ls *LikeService) currentLikeCount(ctx context.Context, videoID uint) int64 {
+	return ls.ensureLikeCount(ctx, videoID)
+}
+
+// ensureLikeCount 读取或回填点赞数：优先读 Redis，未命中则从 DB 加载并回填缓存，保证两者口径一致
+func (ls *LikeService) ensureLikeCount(ctx context.Context, videoID uint) int64 {
+	if ls.cache == nil {
+		count, _ := ls.likeRepository.CountByVideoID(ctx, videoID)
+		return count
+	}
+
+	key := ls.cache.Key("video:%d:likes", videoID)
+	cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	val, err := ls.cache.Get(cacheCtx, key)
+	cancel()
+
+	if err == nil {
+		if n, err := strconv.ParseInt(val, 10, 64); err == nil {
+			return n
+		}
+	}
+
+	count, _ := ls.likeRepository.CountByVideoID(ctx, videoID)
+
+	// 使用 SetNX 回填，避免并发写覆盖已有缓存值
+	cacheCtx, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
+	_, _ = ls.cache.TryLock(cacheCtx, key, strconv.FormatInt(count, 10), likeCountTTL)
+	cancel()
+
+	return count
+}
+
+// LikeAsync 点赞快速路径：写入逻辑投递到消息队列异步处理，接口立即返回
+// 未注入消息发布器时自动降级为同步 LikeVideo
+func (ls *LikeService) LikeAsync(ctx context.Context, accountID, videoID uint) (*LikeResponse, error) {
+	if ls.publisher == nil {
+		return ls.LikeVideo(ctx, accountID, videoID)
+	}
+
+	// 快速校验视频是否存在，避免把明显非法的点赞写进队列
+	_, err := ls.videoRepository.FindByID(ctx, videoID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apierror.ErrVideoNotFound
+		}
+		return nil, err
+	}
+
+	// 已点赞直接返回，防止重复计数
+	exists, err := ls.likeRepository.ExistsLike(ctx, accountID, videoID)
+	if err == nil && exists {
+		return &LikeResponse{
+			VideoID:   videoID,
+			LikeCount: ls.currentLikeCount(ctx, videoID),
+			IsLiked:   true,
+		}, nil
+	}
+
+	if err := ls.publisher.PublishLike(accountID, videoID); err != nil {
+		logger.Warn("LikeService", "publish like failed, fallback to sync: %v", err)
+		return ls.LikeVideo(ctx, accountID, videoID)
+	}
+
+	return &LikeResponse{
+		VideoID:   videoID,
+		LikeCount: ls.currentLikeCount(ctx, videoID) + 1,
+		IsLiked:   true,
+	}, nil
+}
+
+// UnlikeAsync 取消点赞快速路径：写入逻辑投递到消息队列异步处理，接口立即返回
+func (ls *LikeService) UnlikeAsync(ctx context.Context, accountID, videoID uint) (*LikeResponse, error) {
+	if ls.publisher == nil {
+		return ls.UnlikeVideo(ctx, accountID, videoID)
+	}
+
+	exists, err := ls.likeRepository.ExistsLike(ctx, accountID, videoID)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, apierror.ErrLikeNotFound
+	}
+
+	if err := ls.publisher.PublishUnlike(accountID, videoID); err != nil {
+		logger.Warn("LikeService", "publish unlike failed, fallback to sync: %v", err)
+		return ls.UnlikeVideo(ctx, accountID, videoID)
+	}
+
+	count := ls.currentLikeCount(ctx, videoID)
+	if count > 0 {
+		count--
+	}
+
+	return &LikeResponse{
+		VideoID:   videoID,
+		LikeCount: count,
+		IsLiked:   false,
+	}, nil
+}
+
+// PersistLike 真正执行点赞落库，供消息队列 Worker 调用
+func (ls *LikeService) PersistLike(ctx context.Context, accountID, videoID uint) error {
+	_, err := ls.LikeVideo(ctx, accountID, videoID)
+	return err
+}
+
+// PersistUnlike 真正执行取消点赞落库，供消息队列 Worker 调用
+func (ls *LikeService) PersistUnlike(ctx context.Context, accountID, videoID uint) error {
+	_, err := ls.UnlikeVideo(ctx, accountID, videoID)
+	return err
+}
+
 // GetLikeStatus 获取点赞状态
 func (ls *LikeService) GetLikeStatus(ctx context.Context, accountID, videoID uint) (*LikeResponse, error) {
 	isLiked, err := ls.likeRepository.ExistsLike(ctx, accountID, videoID)
@@ -122,22 +305,7 @@ func (ls *LikeService) GetLikeStatus(ctx context.Context, accountID, videoID uin
 		return nil, err
 	}
 
-	var likeCount int64
-	cacheHit := false
-
-	if ls.cache != nil {
-		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-		defer cancel()
-		countStr, err := ls.cache.Get(cacheCtx, ls.cache.Key("video:%d:likes", videoID))
-		if err == nil {
-			likeCount, _ = strconv.ParseInt(countStr, 10, 64)
-			cacheHit = true
-		}
-	}
-
-	if !cacheHit {
-		likeCount, _ = ls.likeRepository.CountByVideoID(ctx, videoID)
-	}
+	likeCount := ls.ensureLikeCount(ctx, videoID)
 
 	return &LikeResponse{
 		VideoID:   videoID,

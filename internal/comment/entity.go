@@ -5,8 +5,8 @@ import "time"
 // Comment 评论实体，存储评论的基本信息
 type Comment struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`                         // 评论唯一标识
-	AccountID uint      `json:"account_id"`                                   // 发布评论的用户ID
-	VideoID   uint      `json:"video_id"`                                     // 评论所属视频ID
+	AccountID uint      `gorm:"index:idx_comment_account" json:"account_id"`  // 发布评论的用户ID
+	VideoID   uint      `gorm:"index:idx_comment_video" json:"video_id"`      // 评论所属视频ID
 	Content   string    `gorm:"type:text" json:"content"`                     // 评论内容
 	ReplyTo   uint      `json:"reply_to,omitempty"`                           // 回复的目标评论ID，0表示不是回复
 	Mentioned string    `gorm:"type:varchar(512)" json:"mentioned,omitempty"` // @提及的用户列表，JSON格式

@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -38,6 +39,7 @@ func NewHub() *Hub {
 func (h *Hub) Run() {
 	defer func() {
 		if r := recover(); r != nil {
+			log.Printf("SSE Hub recovered from panic: %v\n%s", r, debug.Stack())
 		}
 	}()
 
@@ -49,16 +51,7 @@ func (h *Hub) Run() {
 			h.mu.RLock()
 			for _, clients := range h.clients {
 				for _, client := range clients {
-					client.mu.RLock()
-					isClosed := client.IsClosed
-					client.mu.RUnlock()
-
-					if !isClosed {
-						select {
-						case client.Channel <- msg:
-						default:
-						}
-					}
+					client.Send(msg)
 				}
 			}
 			h.mu.RUnlock()
@@ -104,6 +97,23 @@ func (c *Client) IsClientClosed() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.IsClosed
+}
+
+// Send 安全地向客户端通道发送消息；持有读锁期间 channel 不会被 Close 关闭，避免 send on closed channel panic
+func (c *Client) Send(msg []byte) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	if c.IsClosed {
+		return false
+	}
+
+	select {
+	case c.Channel <- msg:
+		return true
+	default:
+		return false
+	}
 }
 
 func (h *Hub) Subscribe(accountID uint, c *gin.Context) error {
@@ -176,18 +186,11 @@ func (h *Hub) SendTo(accountID uint, msg interface{}) bool {
 
 	sent := false
 	for _, client := range clients {
-		client.mu.RLock()
-		isClosed := client.IsClosed
-		client.mu.RUnlock()
-
-		if !isClosed {
-			select {
-			case client.Channel <- data:
-				sent = true
-				log.Printf("SSE SendTo: message sent successfully to account %d", accountID)
-			default:
-				log.Printf("SSE SendTo: client channel is full for account %d", accountID)
-			}
+		if client.Send(data) {
+			sent = true
+			log.Printf("SSE SendTo: message sent successfully to account %d", accountID)
+		} else {
+			log.Printf("SSE SendTo: client channel is full or closed for account %d", accountID)
 		}
 	}
 	return sent

@@ -93,10 +93,33 @@ func (ms *MessageService) GetMessages(ctx context.Context, accountID, otherID ui
 	if err != nil {
 	}
 
+	if len(messages) == 0 {
+		return []MessageResponse{}, total, nil
+	}
+
+	senderIDs := make([]uint, 0, len(messages))
+	senderIDMap := make(map[uint]bool)
+	for _, m := range messages {
+		if !senderIDMap[m.SenderID] {
+			senderIDMap[m.SenderID] = true
+			senderIDs = append(senderIDs, m.SenderID)
+		}
+	}
+
+	senders, err := ms.accountRepository.FindByIDs(ctx, senderIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	senderMap := make(map[uint]*account.Account)
+	for _, s := range senders {
+		senderMap[s.ID] = s
+	}
+
 	response := make([]MessageResponse, 0, len(messages))
 	for _, m := range messages {
-		sender, err := ms.accountRepository.FindByID(ctx, m.SenderID)
-		if err != nil {
+		sender, exists := senderMap[m.SenderID]
+		if !exists {
 			continue
 		}
 		response = append(response, MessageResponse{
@@ -118,13 +141,42 @@ func (ms *MessageService) GetConversations(ctx context.Context, accountID uint) 
 		return nil, err
 	}
 
-	for i := range conversations {
-		user, err := ms.accountRepository.FindByID(ctx, conversations[i].UserID)
-		if err != nil {
-			continue
+	if len(conversations) == 0 {
+		return conversations, nil
+	}
+
+	// 收集所有用户ID
+	userIDs := make([]uint, 0, len(conversations))
+	userIDMap := make(map[uint]bool)
+	for _, c := range conversations {
+		if !userIDMap[c.UserID] {
+			userIDMap[c.UserID] = true
+			userIDs = append(userIDs, c.UserID)
 		}
-		conversations[i].Username = user.Username
-		conversations[i].AvatarURL = user.AvatarURL
+	}
+
+	// 批量查询用户信息
+	users, err := ms.accountRepository.FindByIDs(ctx, userIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	// 构建用户映射
+	userMap := make(map[uint]*account.Account)
+	for _, u := range users {
+		userMap[u.ID] = u
+	}
+
+	// 填充用户名和头像
+	for i := range conversations {
+		user, exists := userMap[conversations[i].UserID]
+		if exists {
+			conversations[i].Username = user.Username
+			conversations[i].AvatarURL = user.AvatarURL
+		} else {
+			conversations[i].Username = "未知用户"
+			conversations[i].AvatarURL = ""
+		}
 	}
 
 	return conversations, nil
@@ -132,4 +184,72 @@ func (ms *MessageService) GetConversations(ctx context.Context, accountID uint) 
 
 func (ms *MessageService) CountUnread(ctx context.Context, accountID uint) (int64, error) {
 	return ms.messageRepository.CountUnread(ctx, accountID)
+}
+
+func (ms *MessageService) GetVideoMessages(ctx context.Context, accountID uint, page, limit int) ([]VideoMessageResponse, int64, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 50
+	}
+
+	messages, total, err := ms.messageRepository.GetVideoMessages(ctx, accountID, page, limit)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+
+	unread, err := ms.messageRepository.CountUnreadVideoMessages(ctx, accountID)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+
+	if len(messages) == 0 {
+		return []VideoMessageResponse{}, total, unread, nil
+	}
+
+	senderIDs := make([]uint, 0, len(messages))
+	senderIDMap := make(map[uint]bool)
+	for _, m := range messages {
+		if !senderIDMap[m.SenderID] {
+			senderIDMap[m.SenderID] = true
+			senderIDs = append(senderIDs, m.SenderID)
+		}
+	}
+
+	senders, err := ms.accountRepository.FindByIDs(ctx, senderIDs)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+
+	senderMap := make(map[uint]*account.Account)
+	for _, s := range senders {
+		senderMap[s.ID] = s
+	}
+
+	response := make([]VideoMessageResponse, 0, len(messages))
+	for _, m := range messages {
+		sender, exists := senderMap[m.SenderID]
+		if !exists {
+			continue
+		}
+		response = append(response, VideoMessageResponse{
+			ID:         m.ID,
+			SenderID:   m.SenderID,
+			SenderName: sender.Username,
+			VideoID:    m.VideoID,
+			CommentID:  m.CommentID,
+			Content:    m.Content,
+			Title:      m.Title,
+			CoverURL:   m.CoverURL,
+			IsRead:     m.IsRead,
+			CreatedAt:  m.CreatedAt,
+		})
+	}
+
+	return response, total, unread, nil
+}
+
+func (ms *MessageService) MarkVideoMessageAsRead(ctx context.Context, accountID, messageID uint) error {
+	return ms.messageRepository.MarkVideoMessageAsRead(ctx, accountID, messageID)
 }

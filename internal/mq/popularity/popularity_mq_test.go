@@ -1,6 +1,7 @@
 package mqpopularity
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -28,8 +29,9 @@ func TestPopularityMQ_PublishView(t *testing.T) {
 	}
 
 	receivedChan := make(chan PopularityMessage, 10)
-	err = popularityMQ.Consume(func(msg PopularityMessage) {
+	err = popularityMQ.Consume(context.Background(), func(msg PopularityMessage) error {
 		receivedChan <- msg
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("Failed to start consumer: %v", err)
@@ -77,8 +79,9 @@ func TestPopularityMQ_PublishLike(t *testing.T) {
 	}
 
 	receivedChan := make(chan PopularityMessage, 10)
-	err = popularityMQ.Consume(func(msg PopularityMessage) {
+	err = popularityMQ.Consume(context.Background(), func(msg PopularityMessage) error {
 		receivedChan <- msg
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("Failed to start consumer: %v", err)
@@ -123,8 +126,9 @@ func TestPopularityMQ_PublishComment(t *testing.T) {
 	}
 
 	receivedChan := make(chan PopularityMessage, 10)
-	err = popularityMQ.Consume(func(msg PopularityMessage) {
+	err = popularityMQ.Consume(context.Background(), func(msg PopularityMessage) error {
 		receivedChan <- msg
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("Failed to start consumer: %v", err)
@@ -169,8 +173,9 @@ func TestPopularityMQ_PublishCustom(t *testing.T) {
 	}
 
 	receivedChan := make(chan PopularityMessage, 10)
-	err = popularityMQ.Consume(func(msg PopularityMessage) {
+	err = popularityMQ.Consume(context.Background(), func(msg PopularityMessage) error {
 		receivedChan <- msg
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("Failed to start consumer: %v", err)
@@ -219,8 +224,9 @@ func TestPopularityMQ_ScoreWeights(t *testing.T) {
 	}
 
 	receivedChan := make(chan PopularityMessage, 10)
-	popularityMQ.Consume(func(msg PopularityMessage) {
+	popularityMQ.Consume(context.Background(), func(msg PopularityMessage) error {
 		receivedChan <- msg
+		return nil
 	})
 
 	testCases := []struct {
@@ -294,8 +300,9 @@ func TestPopularityMQ_Performance(t *testing.T) {
 
 	msgCount := 0
 	start := time.Now()
-	popularityMQ.Consume(func(msg PopularityMessage) {
+	popularityMQ.Consume(context.Background(), func(msg PopularityMessage) error {
 		msgCount++
+		return nil
 	})
 
 	go func() {

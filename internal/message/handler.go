@@ -87,3 +87,51 @@ func (h *MessageHandler) GetConversations(c *gin.Context) {
 
 	c.JSON(http.StatusOK, conversations)
 }
+
+func (h *MessageHandler) GetVideoMessages(c *gin.Context) {
+	accountID, err := middleware.GetAccountID(c)
+	if err != nil {
+		apierror.AbortWithError(c, err)
+		return
+	}
+
+	pageStr := c.DefaultQuery("page", "1")
+	limitStr := c.DefaultQuery("limit", "50")
+
+	page, _ := strconv.Atoi(pageStr)
+	limit, _ := strconv.Atoi(limitStr)
+
+	messages, total, unread, err := h.messageService.GetVideoMessages(c.Request.Context(), accountID, page, limit)
+	if err != nil {
+		apierror.AbortWithError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"messages":     messages,
+		"total":        total,
+		"unread_count": unread,
+	})
+}
+
+func (h *MessageHandler) MarkVideoMessageAsRead(c *gin.Context) {
+	accountID, err := middleware.GetAccountID(c)
+	if err != nil {
+		apierror.AbortWithError(c, err)
+		return
+	}
+
+	messageIDStr := c.Param("id")
+	messageID, err := strconv.ParseUint(messageIDStr, 10, 64)
+	if err != nil {
+		apierror.AbortWithError(c, apierror.ErrInvalidID)
+		return
+	}
+
+	if err := h.messageService.MarkVideoMessageAsRead(c.Request.Context(), accountID, uint(messageID)); err != nil {
+		apierror.AbortWithError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}

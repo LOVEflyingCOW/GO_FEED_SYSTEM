@@ -33,6 +33,7 @@ func (h *VideoHandler) UploadVideo(c *gin.Context) {
 	}
 	description := c.PostForm("description")
 	tags := c.PostForm("tags")
+	visibility := c.PostForm("visibility")
 
 	videoFile, err := c.FormFile("video")
 	if err != nil {
@@ -42,13 +43,42 @@ func (h *VideoHandler) UploadVideo(c *gin.Context) {
 
 	coverFile, _ := c.FormFile("cover")
 
-	resp, err := h.videoService.UploadVideo(c.Request.Context(), accountID, title, description, tags, videoFile, coverFile)
+	resp, err := h.videoService.UploadVideo(c.Request.Context(), accountID, title, description, tags, visibility, videoFile, coverFile)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
 	}
 
 	c.JSON(http.StatusOK, resp)
+}
+
+type updateVisibilityRequest struct {
+	Visibility string `json:"visibility" binding:"required"`
+}
+
+// UpdateVisibility 修改视频可见性，仅作者本人可操作。
+func (h *VideoHandler) UpdateVisibility(c *gin.Context) {
+	accountID, err := middleware.GetAccountID(c)
+	if err != nil {
+		apierror.AbortWithError(c, err)
+		return
+	}
+	videoID, err := strconv.ParseUint(c.Param("video_id"), 10, 64)
+	if err != nil {
+		apierror.AbortWithError(c, apierror.ErrInvalidID)
+		return
+	}
+
+	var req updateVisibilityRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		apierror.AbortWithError(c, apierror.ErrValidation)
+		return
+	}
+	if err := h.videoService.UpdateVisibility(c.Request.Context(), uint(videoID), accountID, req.Visibility); err != nil {
+		apierror.AbortWithError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"video_id": videoID, "visibility": req.Visibility})
 }
 
 // GetVideo 获取视频详情

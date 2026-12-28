@@ -23,9 +23,7 @@ func SetJWTSecret(secret string) {
 		if secret == "" {
 			b := make([]byte, 32)
 			if _, err := rand.Read(b); err != nil {
-				log.Printf("FATAL: cannot generate JWT secret: %v", err)
-				jwtSecretBytes = []byte("e8c9e3a7f2a6d47bf8c9a02b3e4d5f67890abcdef1234567890abcdef")
-				return
+				log.Fatalf("FATAL: cannot generate JWT secret: %v", err)
 			}
 			secret = hex.EncodeToString(b)
 			log.Printf("WARNING: JWT_SECRET not set, generated random key")
@@ -44,15 +42,24 @@ func jwtSecret() []byte {
 type Claims struct {
 	AccountID uint   `json:"account_id"`
 	Username  string `json:"username"`
+	Role      string `json:"role"`
 	jwt.RegisteredClaims
 }
 
 func GenerateToken(accountID uint, username string) (string, error) {
+	return GenerateTokenWithRole(accountID, username, "user")
+}
+
+func GenerateTokenWithRole(accountID uint, username, role string) (string, error) {
+	if role == "" {
+		role = "user"
+	}
 	now := time.Now()
 
 	claims := Claims{
 		AccountID: accountID,
 		Username:  username,
+		Role:      role,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(now.Add(15 * time.Minute)),
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -117,6 +124,7 @@ func JWTMiddleware() gin.HandlerFunc {
 
 		c.Set("accountID", claims.AccountID)
 		c.Set("username", claims.Username)
+		c.Set("role", claims.Role)
 		c.Next()
 	}
 }

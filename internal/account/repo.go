@@ -6,10 +6,30 @@ import (
 	"gorm.io/gorm"
 )
 
+// AccountRepo 定义账户仓库接口，用于解耦具体实现
+type AccountRepo interface {
+	CreateAccount(ctx context.Context, account *Account) error
+	RenameWithToken(ctx context.Context, id uint, newUsername string, token string) error
+	ChangePassword(ctx context.Context, id uint, newPassword string) error
+	FindByID(ctx context.Context, id uint) (*Account, error)
+	FindByUsername(ctx context.Context, username string) (*Account, error)
+	FindByUsernames(ctx context.Context, usernames []string) ([]*Account, error)
+	Login(ctx context.Context, id uint, token, refreshToken string) error
+	Logout(ctx context.Context, id uint) error
+	UpdateAvatar(ctx context.Context, accountID uint, avatarURL string) error
+	UpdateFields(ctx context.Context, id uint, updates map[string]interface{}) error
+	SearchByUsername(ctx context.Context, keyword string, limit int) ([]*Account, error)
+	FindByIDs(ctx context.Context, ids []uint) ([]*Account, error)
+	SearchByIDs(ctx context.Context, ids []uint, keyword string, limit int) ([]*Account, error)
+}
+
 // 让 AccountRepository 拥有数据库操作能力
 type AccountRepository struct {
 	db *gorm.DB
 }
+
+// 确保 AccountRepository 实现了 AccountRepo 接口
+var _ AccountRepo = (*AccountRepository)(nil)
 
 func NewAccountRepository(db *gorm.DB) *AccountRepository {
 	return &AccountRepository{db: db}
@@ -73,6 +93,17 @@ func (ar *AccountRepository) FindByUsername(ctx context.Context, username string
 		return nil, err
 	}
 	return &account, nil
+}
+
+func (ar *AccountRepository) FindByUsernames(ctx context.Context, usernames []string) ([]*Account, error) {
+	var accounts []*Account
+	if len(usernames) == 0 {
+		return accounts, nil
+	}
+	if err := ar.db.WithContext(ctx).Where("username IN ?", usernames).Find(&accounts).Error; err != nil {
+		return nil, err
+	}
+	return accounts, nil
 }
 
 func (ar *AccountRepository) Login(ctx context.Context, id uint, token, refreshToken string) error {

@@ -7,9 +7,22 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// LikeRepo 定义点赞仓库接口，用于解耦具体实现
+type LikeRepo interface {
+	CreateLike(ctx context.Context, like *Like) error
+	DeleteLike(ctx context.Context, accountID, videoID uint) error
+	FindLike(ctx context.Context, accountID, videoID uint) (*Like, error)
+	ExistsLike(ctx context.Context, accountID, videoID uint) (bool, error)
+	FindLikedVideoIDs(ctx context.Context, accountID uint, videoIDs []uint) (map[uint]bool, error)
+	CountByVideoID(ctx context.Context, videoID uint) (int64, error)
+	FindByAccountID(ctx context.Context, accountID uint, cursor, limit int) ([]*Like, int64, error)
+}
+
 type LikeRepository struct {
 	db *gorm.DB
 }
+
+var _ LikeRepo = (*LikeRepository)(nil)
 
 func NewLikeRepository(db *gorm.DB) *LikeRepository {
 	return &LikeRepository{db: db}
@@ -50,6 +63,28 @@ func (lr *LikeRepository) ExistsLike(ctx context.Context, accountID, videoID uin
 		return false, err
 	}
 	return count > 0, nil
+}
+
+// 批量查询用户对一批视频的点赞状态，返回已点赞的视频 ID 集合
+func (lr *LikeRepository) FindLikedVideoIDs(ctx context.Context, accountID uint, videoIDs []uint) (map[uint]bool, error) {
+	liked := make(map[uint]bool)
+	if len(videoIDs) == 0 {
+		return liked, nil
+	}
+
+	var rows []Like
+	err := lr.db.WithContext(ctx).
+		Select("video_id").
+		Where("account_id = ? AND video_id IN ?", accountID, videoIDs).
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+
+	for _, row := range rows {
+		liked[row.VideoID] = true
+	}
+	return liked, nil
 }
 
 // 查询视频点赞数

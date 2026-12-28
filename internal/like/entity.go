@@ -4,8 +4,8 @@ import "time"
 
 type Like struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
-	AccountID uint      `json:"account_id"`
-	VideoID   uint      `json:"video_id"`
+	AccountID uint      `gorm:"uniqueIndex:idx_like_user_video" json:"account_id"`
+	VideoID   uint      `gorm:"uniqueIndex:idx_like_user_video" json:"video_id"`
 	CreatedAt time.Time `json:"created_at"`
 }
 

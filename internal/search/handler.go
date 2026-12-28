@@ -89,3 +89,23 @@ func (h *SearchHandler) GetHotSearches(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"hot_searches": hotSearches})
 }
+
+// Suggest 获取搜索联想词（拼音/纠错/自动补全）
+func (h *SearchHandler) Suggest(c *gin.Context) {
+	keyword := c.Query("keyword")
+	if keyword == "" {
+		c.JSON(http.StatusOK, gin.H{"suggestions": []string{}})
+		return
+	}
+
+	suggestions, err := h.searchService.Suggest(c.Request.Context(), keyword)
+	if err != nil {
+		apierror.AbortWithError(c, err)
+		return
+	}
+
+	if suggestions == nil {
+		suggestions = []string{}
+	}
+	c.JSON(http.StatusOK, gin.H{"suggestions": suggestions})
+}

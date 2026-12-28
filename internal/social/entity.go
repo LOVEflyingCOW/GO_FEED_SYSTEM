@@ -4,8 +4,8 @@ import "time"
 
 type Follow struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
-	AccountID uint      `json:"account_id"`
-	TargetID  uint      `json:"target_id"`
+	AccountID uint      `gorm:"uniqueIndex:idx_follow_user_target;index:idx_follow_account" json:"account_id"`
+	TargetID  uint      `gorm:"uniqueIndex:idx_follow_user_target;index:idx_follow_target" json:"target_id"`
 	CreatedAt time.Time `json:"created_at"`
 }
 

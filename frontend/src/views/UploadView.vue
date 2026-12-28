@@ -1,7 +1,8 @@
 <script setup lang="ts">import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { videoAPI } from '@/api';
-import { ArrowLeft, Upload, Image, X, Check } from 'lucide-vue-next';
+import { generateDraft, type DraftSuggestion } from '@/api/ai';
+import { ArrowLeft, Upload, Image, X, Check, Sparkles } from 'lucide-vue-next';
 const router = useRouter();
 const videoFile = ref<File | null>(null);
 const coverFile = ref<File | null>(null);
@@ -14,6 +15,39 @@ const videoPreview = ref('');
 const coverPreview = ref('');
 const videoInput = ref<HTMLInputElement | null>(null);
 const coverInput = ref<HTMLInputElement | null>(null);
+const aiLoading = ref(false);
+const aiSuggestion = ref<DraftSuggestion | null>(null);
+
+const requestDraft = async () => {
+  if (aiLoading.value) return;
+  if (!title.value.trim() && !description.value.trim() && !tags.value.trim()) {
+    alert('请先填写标题、描述或标签，再让 AI 生成建议');
+    return;
+  }
+  aiLoading.value = true;
+  try {
+    const result = await generateDraft({
+      title: title.value,
+      description: description.value,
+      tags: tags.value,
+    });
+    aiSuggestion.value = result.draft;
+  } catch (err) {
+    console.error('AI draft error:', err);
+    alert('AI 文案建议暂时不可用');
+  } finally {
+    aiLoading.value = false;
+  }
+};
+
+// 只有作者点击「使用建议」才覆盖表单，模型输出不直接改动已填内容
+const applyDraft = () => {
+  if (!aiSuggestion.value) return;
+  title.value = aiSuggestion.value.title;
+  description.value = aiSuggestion.value.description;
+  tags.value = (aiSuggestion.value.tags || []).join(',');
+  aiSuggestion.value = null;
+};
 
 const handleVideoUpload = (event: Event) => {
  const target = event.target as HTMLInputElement;
@@ -195,6 +229,22 @@ const handleSubmit = async () => {
             class="form-input"
           />
           <p class="hint">如：美食,旅行,搞笑</p>
+        </div>
+
+        <button class="ai-draft-btn" :disabled="aiLoading" @click="requestDraft">
+          <Sparkles :size="16" />
+          {{ aiLoading ? '正在生成建议…' : 'AI 生成文案建议' }}
+        </button>
+
+        <div v-if="aiSuggestion" class="ai-draft-panel">
+          <div class="ai-draft-head">
+            <span><Sparkles :size="14" /> AI 建议 · 请确认后使用</span>
+            <button class="ai-draft-close" @click="aiSuggestion = null">✕</button>
+          </div>
+          <p><b>标题：</b>{{ aiSuggestion.title }}</p>
+          <p><b>简介：</b>{{ aiSuggestion.description || '（无）' }}</p>
+          <p><b>标签：</b>{{ aiSuggestion.tags.join('、') || '（无）' }}</p>
+          <button class="ai-apply-btn" @click="applyDraft">使用建议</button>
         </div>
       </div>
     </div>
@@ -436,5 +486,72 @@ const handleSubmit = async () => {
   justify-content: center;
   gap: 8px;
   color: #00ff88 !important;
+}
+
+.ai-draft-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 10px 16px;
+  border: 1px solid rgba(255, 45, 85, 0.4);
+  border-radius: 10px;
+  background: rgba(255, 45, 85, 0.12);
+  color: #ff6b8a;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.ai-draft-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ai-draft-panel {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #d8d8e2;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.ai-draft-panel p {
+  margin: 6px 0;
+}
+
+.ai-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: #ff7a95;
+  font-size: 13px;
+}
+
+.ai-draft-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-draft-close {
+  border: none;
+  background: none;
+  color: #8b8b99;
+  cursor: pointer;
+}
+
+.ai-apply-btn {
+  margin-top: 8px;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #ff2d55;
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
 }
 </style>

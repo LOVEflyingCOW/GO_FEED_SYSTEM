@@ -1,6 +1,7 @@
 package like
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 
@@ -59,25 +60,25 @@ func (mq *LikeMQ) PublishUnlike(accountID, videoID uint) error {
 	return mq.client.PublishJSON(LikeExchange, "like", msg)
 }
 
-func (mq *LikeMQ) Consume(handler func(LikeMessage)) error {
-	msgs, err := mq.client.Consume(LikeQueue, "", false, false, false, false, nil)
-	if err != nil {
+func (mq *LikeMQ) Consume(ctx context.Context, handler func(LikeMessage) error) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	go func() {
-		for d := range msgs {
-			var msg LikeMessage
-			if err := json.Unmarshal(d.Body, &msg); err != nil {
-				log.Printf("failed to unmarshal like message: %v", err)
-				d.Ack(false)
-				continue
-			}
-
-			handler(msg)
-			d.Ack(false)
+	go mq.client.ConsumeLoop(ctx, LikeQueue, "", false, false, false, false, nil, func(body []byte) rabbitmq.DeliveryResult {
+		var msg LikeMessage
+		if err := json.Unmarshal(body, &msg); err != nil {
+			log.Printf("failed to unmarshal like message: %v", err)
+			return rabbitmq.DeliveryDrop
 		}
-	}()
+
+		if err := handler(msg); err != nil {
+			log.Printf("failed to handle like message: %v", err)
+			return rabbitmq.DeliveryRequeue
+		}
+
+		return rabbitmq.DeliveryAck
+	})
 
 	return nil
 }

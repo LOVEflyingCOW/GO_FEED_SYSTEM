@@ -11,10 +11,11 @@ type HotSearchItem struct {
 
 type SearchService struct {
 	searchRepository *SearchRepository
+	searcher         VideoSearcher
 }
 
-func NewSearchService(searchRepository *SearchRepository) *SearchService {
-	return &SearchService{searchRepository: searchRepository}
+func NewSearchService(searchRepository *SearchRepository, searcher VideoSearcher) *SearchService {
+	return &SearchService{searchRepository: searchRepository, searcher: searcher}
 }
 
 func (ss *SearchService) RecordSearch(ctx context.Context, accountID uint, keyword string) error {
@@ -31,4 +32,25 @@ func (ss *SearchService) ClearSearchHistory(ctx context.Context, accountID uint)
 
 func (ss *SearchService) GetHotSearches(ctx context.Context) ([]HotSearchItem, error) {
 	return ss.searchRepository.GetHotSearches(ctx, 10)
+}
+
+// Suggest 提供搜索联想词；ES 不可用或未配置时回退为热门搜索词
+func (ss *SearchService) Suggest(ctx context.Context, keyword string) ([]string, error) {
+	if ss.searcher != nil && ss.searcher.Available() {
+		suggestions, err := ss.searcher.Suggest(ctx, keyword, 10)
+		if err == nil && len(suggestions) > 0 {
+			return suggestions, nil
+		}
+	}
+
+	hot, err := ss.searchRepository.GetHotSearches(ctx, 10)
+	if err != nil {
+		return nil, err
+	}
+
+	results := make([]string, 0, len(hot))
+	for _, hs := range hot {
+		results = append(results, hs.Keyword)
+	}
+	return results, nil
 }

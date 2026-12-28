@@ -34,6 +34,7 @@ func AuthMiddleware() gin.HandlerFunc {
 
 		c.Set("accountID", claims.AccountID)
 		c.Set("username", claims.Username)
+		c.Set("role", claims.Role)
 		c.Next()
 	}
 }
@@ -43,6 +44,24 @@ func RequireAuth() gin.HandlerFunc {
 		_, exists := c.Get("accountID")
 		if !exists {
 			c.JSON(apierror.ClassifyHTTPStatus(apierror.ErrUnauthorized), gin.H{"error": apierror.ErrUnauthorized.Error()})
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+func RequireAdmin() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		_, exists := c.Get("accountID")
+		if !exists {
+			c.JSON(apierror.ClassifyHTTPStatus(apierror.ErrUnauthorized), gin.H{"error": apierror.ErrUnauthorized.Error()})
+			c.Abort()
+			return
+		}
+		role, _ := c.Get("role")
+		if role != "admin" {
+			c.JSON(apierror.ClassifyHTTPStatus(apierror.ErrAdminRequired), gin.H{"error": apierror.ErrAdminRequired.Error()})
 			c.Abort()
 			return
 		}

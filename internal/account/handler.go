@@ -81,7 +81,12 @@ func (h *AccountHandler) ChangePassword(c *gin.Context) {
 		apierror.AbortWithError(c, apierror.ErrValidation)
 		return
 	}
-	if err := h.accountService.ChangePassword(c.Request.Context(), req.Username, req.OldPassword, req.NewPassword); err != nil {
+	accountID, err := middleware.GetAccountID(c)
+	if err != nil {
+		apierror.AbortWithError(c, err)
+		return
+	}
+	if err := h.accountService.ChangePassword(c.Request.Context(), accountID, req.OldPassword, req.NewPassword); err != nil {
 		apierror.AbortWithError(c, err)
 		return
 	}
@@ -131,12 +136,7 @@ func (h *AccountHandler) Login(c *gin.Context) {
 		apierror.AbortWithError(c, apierror.ErrValidation)
 		return
 	}
-	acc, err := h.accountService.FindByUsername(c.Request.Context(), req.Username)
-	if err != nil {
-		apierror.AbortWithError(c, err)
-		return
-	}
-	accessToken, refreshToken, err := h.accountService.Login(c.Request.Context(), req.Username, req.Password)
+	accessToken, refreshToken, acc, err := h.accountService.Login(c.Request.Context(), req.Username, req.Password)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -146,6 +146,7 @@ func (h *AccountHandler) Login(c *gin.Context) {
 		RefreshToken: refreshToken,
 		AccountID:    acc.ID,
 		Username:     acc.Username,
+		Role:         acc.Role,
 	})
 }
 

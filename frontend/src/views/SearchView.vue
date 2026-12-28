@@ -14,6 +14,9 @@ const searchResults = ref<any[]>([]);
 const usersResults = ref<any[]>([]);
 const isSearching = ref(false);
 const activeTab = ref<'video' | 'user'>('video');
+const suggestions = ref<string[]>([]);
+const showSuggestions = ref(false);
+let suggestTimer: number | undefined;
 
 const loadHotSearches = async () => {
   try {
@@ -24,13 +27,7 @@ const loadHotSearches = async () => {
     }));
   } catch (err) {
     console.error('Failed to load hot searches:', err);
-    // 如果获取失败，使用默认数据
-    trendingTags.value = [
-      { tag: '热门挑战', count: '12.5w' },
-      { tag: '每日一笑', count: '8.2w' },
-      { tag: '美食探店', count: '6.8w' },
-      { tag: '旅行日记', count: '5.3w' },
-    ].map(item => ({ keyword: item.tag, count: item.count }));
+    trendingTags.value = [];
   }
 };
 
@@ -51,6 +48,8 @@ const loadSearchHistory = async () => {
 const handleSearch = async () => {
   if (!searchQuery.value.trim()) return;
   
+  showSuggestions.value = false;
+  suggestions.value = [];
   isSearching.value = true;
   
   // 记录搜索历史（登录用户）
@@ -86,6 +85,35 @@ const clearSearch = () => {
   searchQuery.value = '';
   searchResults.value = [];
   usersResults.value = [];
+  suggestions.value = [];
+  showSuggestions.value = false;
+};
+
+const onSearchInput = () => {
+  const keyword = searchQuery.value.trim();
+  if (!keyword) {
+    suggestions.value = [];
+    showSuggestions.value = false;
+    return;
+  }
+  if (suggestTimer) clearTimeout(suggestTimer);
+  suggestTimer = window.setTimeout(async () => {
+    try {
+      const res = await searchAPI.suggest(keyword);
+      suggestions.value = res.suggestions || [];
+      showSuggestions.value = suggestions.value.length > 0;
+    } catch (err) {
+      suggestions.value = [];
+      showSuggestions.value = false;
+    }
+  }, 200);
+};
+
+const selectSuggestion = (text: string) => {
+  searchQuery.value = text;
+  suggestions.value = [];
+  showSuggestions.value = false;
+  handleSearch();
 };
 
 const selectTag = (tag: string) => {
@@ -126,6 +154,7 @@ onMounted(() => {
           type="text" 
           placeholder="搜索视频或用户" 
           class="search-input"
+          @input="onSearchInput"
           @keyup.enter="handleSearch"
         />
         <button v-if="searchQuery" class="clear-btn" @click="clearSearch">
@@ -134,6 +163,17 @@ onMounted(() => {
         <button v-if="searchQuery" class="search-btn" @click="handleSearch">
           搜索
         </button>
+      </div>
+      <div v-if="showSuggestions" class="suggest-dropdown">
+        <div
+          v-for="s in suggestions"
+          :key="s"
+          class="suggest-item"
+          @mousedown.prevent="selectSuggestion(s)"
+        >
+          <Search :size="14" />
+          <span>{{ s }}</span>
+        </div>
       </div>
     </header>
 
@@ -302,6 +342,35 @@ onMounted(() => {
   font-size: 14px;
   cursor: pointer;
   margin-left: 8px;
+}
+
+.suggest-dropdown {
+  margin-top: 8px;
+  background: #1a1a1a;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.suggest-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  cursor: pointer;
+}
+
+.suggest-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.suggest-item svg {
+  color: #999;
+  margin-right: 0;
+}
+
+.suggest-item span {
+  color: #ddd;
+  font-size: 14px;
 }
 
 .search-content {

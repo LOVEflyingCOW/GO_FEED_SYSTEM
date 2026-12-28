@@ -4,11 +4,26 @@ import (
 	"context"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+// SocialRepo 定义社交仓库接口，用于解耦具体实现
+type SocialRepo interface {
+	Follow(ctx context.Context, accountID, targetID uint) error
+	Unfollow(ctx context.Context, accountID, targetID uint) error
+	IsFollowing(ctx context.Context, accountID, targetID uint) (bool, error)
+	GetFollowers(ctx context.Context, targetID uint, page, limit int) ([]*Follow, int64, error)
+	GetFollowing(ctx context.Context, accountID uint, page, limit int) ([]*Follow, int64, error)
+	CountFollowers(ctx context.Context, targetID uint) (int64, error)
+	CountFollowing(ctx context.Context, accountID uint) (int64, error)
+	GetFollowingIDs(ctx context.Context, accountID uint) ([]uint, error)
+}
 
 type SocialRepository struct {
 	db *gorm.DB
 }
+
+var _ SocialRepo = (*SocialRepository)(nil)
 
 func NewSocialRepository(db *gorm.DB) *SocialRepository {
 	return &SocialRepository{db: db}
@@ -19,7 +34,7 @@ func (sr *SocialRepository) Follow(ctx context.Context, accountID, targetID uint
 		AccountID: accountID,
 		TargetID:  targetID,
 	}
-	return sr.db.WithContext(ctx).Create(follow).Error
+	return sr.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(follow).Error
 }
 
 func (sr *SocialRepository) Unfollow(ctx context.Context, accountID, targetID uint) error {

@@ -3,21 +3,61 @@ package social
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
+
 	"feedsystem_video_go/internal/account"
+	"feedsystem_video_go/internal/apierror"
+	"feedsystem_video_go/internal/middleware/redis"
+	"feedsystem_video_go/internal/pkg/logger"
 
 	"gorm.io/gorm"
 )
 
+const (
+	followLockTTL     = 2 * time.Second
+	followLockRetries = 2
+)
+
 type SocialService struct {
-	socialRepository  *SocialRepository
-	accountRepository *account.AccountRepository
+	socialRepository  SocialRepo
+	accountRepository account.AccountRepo
+	cache             *redis.Client
 }
 
-func NewSocialService(socialRepository *SocialRepository, accountRepository *account.AccountRepository) *SocialService {
+func NewSocialService(socialRepository SocialRepo, accountRepository account.AccountRepo, cache *redis.Client) *SocialService {
 	return &SocialService{
 		socialRepository:  socialRepository,
 		accountRepository: accountRepository,
+		cache:             cache,
 	}
+}
+
+// acquireFollowLock 获取关注分布式锁，返回释放函数；cache 未配置时返回 nil
+func (ss *SocialService) acquireFollowLock(ctx context.Context, accountID, targetID uint) (func(), error) {
+	if ss.cache == nil {
+		return nil, nil
+	}
+
+	lockKey := ss.cache.Key("follow:lock:%d:%d", accountID, targetID)
+	token := fmt.Sprintf("%d-%d-%d", accountID, targetID, time.Now().UnixNano())
+
+	ok, err := ss.cache.Lock(ctx, lockKey, token, followLockTTL, followLockRetries)
+	if err != nil {
+		logger.Warn("SocialService", "failed to acquire follow lock: %v", err)
+		return nil, err
+	}
+	if !ok {
+		return nil, apierror.ErrSystemBusy
+	}
+
+	return func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		if err := ss.cache.Unlock(unlockCtx, lockKey, token); err != nil {
+			logger.Warn("SocialService", "failed to release follow lock: %v", err)
+		}
+	}, nil
 }
 
 func (ss *SocialService) Follow(ctx context.Context, accountID, targetID uint) (*FollowResponse, error) {
@@ -31,6 +71,14 @@ func (ss *SocialService) Follow(ctx context.Context, accountID, targetID uint) (
 			return nil, errors.New("target account not found")
 		}
 		return nil, err
+	}
+
+	unlock, err := ss.acquireFollowLock(ctx, accountID, targetID)
+	if err != nil {
+		return nil, err
+	}
+	if unlock != nil {
+		defer unlock()
 	}
 
 	isFollowing, err := ss.socialRepository.IsFollowing(ctx, accountID, targetID)
@@ -58,6 +106,14 @@ func (ss *SocialService) Follow(ctx context.Context, accountID, targetID uint) (
 }
 
 func (ss *SocialService) Unfollow(ctx context.Context, accountID, targetID uint) (*FollowResponse, error) {
+	unlock, err := ss.acquireFollowLock(ctx, accountID, targetID)
+	if err != nil {
+		return nil, err
+	}
+	if unlock != nil {
+		defer unlock()
+	}
+
 	if err := ss.socialRepository.Unfollow(ctx, accountID, targetID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, errors.New("not following this account")
@@ -85,10 +141,26 @@ func (ss *SocialService) GetFollowers(ctx context.Context, targetID uint, page, 
 		return nil, 0, err
 	}
 
+	accountIDs := make([]uint, 0, len(follows))
+	for _, f := range follows {
+		accountIDs = append(accountIDs, f.AccountID)
+	}
+
+	accountMap := make(map[uint]*account.Account)
+	if len(accountIDs) > 0 {
+		accounts, err := ss.accountRepository.FindByIDs(ctx, accountIDs)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, acc := range accounts {
+			accountMap[acc.ID] = acc
+		}
+	}
+
 	response := make([]FollowerResponse, 0, len(follows))
 	for _, f := range follows {
-		acc, err := ss.accountRepository.FindByID(ctx, f.AccountID)
-		if err != nil {
+		acc, ok := accountMap[f.AccountID]
+		if !ok {
 			continue
 		}
 		response = append(response, FollowerResponse{
@@ -114,10 +186,26 @@ func (ss *SocialService) GetFollowing(ctx context.Context, accountID uint, page,
 		return nil, 0, err
 	}
 
+	targetIDs := make([]uint, 0, len(follows))
+	for _, f := range follows {
+		targetIDs = append(targetIDs, f.TargetID)
+	}
+
+	accountMap := make(map[uint]*account.Account)
+	if len(targetIDs) > 0 {
+		accounts, err := ss.accountRepository.FindByIDs(ctx, targetIDs)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, acc := range accounts {
+			accountMap[acc.ID] = acc
+		}
+	}
+
 	response := make([]FollowingResponse, 0, len(follows))
 	for _, f := range follows {
-		acc, err := ss.accountRepository.FindByID(ctx, f.TargetID)
-		if err != nil {
+		acc, ok := accountMap[f.TargetID]
+		if !ok {
 			continue
 		}
 		response = append(response, FollowingResponse{

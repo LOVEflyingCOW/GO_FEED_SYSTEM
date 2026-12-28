@@ -1,6 +1,7 @@
 package comment
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 
@@ -53,25 +54,25 @@ func (mq *CommentMQ) PublishDelete(comment CommentMessage) error {
 	return mq.client.PublishJSON(CommentExchange, "comment", comment)
 }
 
-func (mq *CommentMQ) Consume(handler func(CommentMessage)) error {
-	msgs, err := mq.client.Consume(CommentQueue, "", false, false, false, false, nil)
-	if err != nil {
+func (mq *CommentMQ) Consume(ctx context.Context, handler func(CommentMessage) error) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	go func() {
-		for d := range msgs {
-			var msg CommentMessage
-			if err := json.Unmarshal(d.Body, &msg); err != nil {
-				log.Printf("failed to unmarshal comment message: %v", err)
-				d.Ack(false)
-				continue
-			}
-
-			handler(msg)
-			d.Ack(false)
+	go mq.client.ConsumeLoop(ctx, CommentQueue, "", false, false, false, false, nil, func(body []byte) rabbitmq.DeliveryResult {
+		var msg CommentMessage
+		if err := json.Unmarshal(body, &msg); err != nil {
+			log.Printf("failed to unmarshal comment message: %v", err)
+			return rabbitmq.DeliveryDrop
 		}
-	}()
+
+		if err := handler(msg); err != nil {
+			log.Printf("failed to handle comment message: %v", err)
+			return rabbitmq.DeliveryRequeue
+		}
+
+		return rabbitmq.DeliveryAck
+	})
 
 	return nil
 }

@@ -2,13 +2,19 @@ package db
 
 import (
 	"feedsystem_video_go/internal/account"
+	"feedsystem_video_go/internal/aichat"
+	"feedsystem_video_go/internal/aiprofile"
 	"feedsystem_video_go/internal/comment"
 	"feedsystem_video_go/internal/config"
+	"feedsystem_video_go/internal/game"
 	"feedsystem_video_go/internal/like"
+	"feedsystem_video_go/internal/mall"
 	"feedsystem_video_go/internal/message"
+	"feedsystem_video_go/internal/moderation"
 	"feedsystem_video_go/internal/search"
 	"feedsystem_video_go/internal/social"
 	"feedsystem_video_go/internal/video"
+	"feedsystem_video_go/internal/videoai"
 	"fmt"
 
 	"gorm.io/driver/mysql"
@@ -33,13 +39,24 @@ func NewDB(cfg config.DatabaseConfig) (*gorm.DB, error) {
 func AutoMigrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&account.Account{},
-		&account.Follow{},
 		&video.Video{},
 		&like.Like{},
 		&comment.Comment{},
 		&social.Follow{},
 		&message.Message{},
 		&search.SearchHistory{},
+		&search.HotSearch{},
+		&mall.Product{},
+		&mall.Order{},
+		&mall.OrderItem{},
+		&game.Game{},
+		&moderation.Report{},
+		&moderation.ModerationRecord{},
+		&videoai.VideoAIMeta{},
+		&aiprofile.BehaviorEvent{},
+		&aiprofile.InterestProfile{},
+		&aichat.ChatConversation{},
+		&aichat.ChatMessage{},
 	)
 }
 

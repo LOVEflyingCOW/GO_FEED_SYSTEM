@@ -1,6 +1,7 @@
 package like
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -28,8 +29,9 @@ func TestLikeMQ_PublishAndConsume(t *testing.T) {
 	}
 
 	receivedChan := make(chan LikeMessage, 10)
-	err = likeMQ.Consume(func(msg LikeMessage) {
+	err = likeMQ.Consume(context.Background(), func(msg LikeMessage) error {
 		receivedChan <- msg
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("Failed to start consumer: %v", err)
@@ -90,8 +92,9 @@ func TestLikeMQ_Performance(t *testing.T) {
 
 	msgCount := 0
 	start := time.Now()
-	likeMQ.Consume(func(msg LikeMessage) {
+	likeMQ.Consume(context.Background(), func(msg LikeMessage) error {
 		msgCount++
+		return nil
 	})
 
 	go func() {

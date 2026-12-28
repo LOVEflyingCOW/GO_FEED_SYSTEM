@@ -1,6 +1,7 @@
 package comment
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -28,8 +29,9 @@ func TestCommentMQ_PublishCreate(t *testing.T) {
 	}
 
 	receivedChan := make(chan CommentMessage, 10)
-	err = commentMQ.Consume(func(msg CommentMessage) {
+	err = commentMQ.Consume(context.Background(), func(msg CommentMessage) error {
 		receivedChan <- msg
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("Failed to start consumer: %v", err)
@@ -83,8 +85,9 @@ func TestCommentMQ_PublishDelete(t *testing.T) {
 	}
 
 	receivedChan := make(chan CommentMessage, 10)
-	err = commentMQ.Consume(func(msg CommentMessage) {
+	err = commentMQ.Consume(context.Background(), func(msg CommentMessage) error {
 		receivedChan <- msg
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("Failed to start consumer: %v", err)
@@ -133,8 +136,9 @@ func TestCommentMQ_ReplyToComment(t *testing.T) {
 	}
 
 	receivedChan := make(chan CommentMessage, 10)
-	err = commentMQ.Consume(func(msg CommentMessage) {
+	err = commentMQ.Consume(context.Background(), func(msg CommentMessage) error {
 		receivedChan <- msg
+		return nil
 	})
 	if err != nil {
 		t.Fatalf("Failed to start consumer: %v", err)
@@ -186,8 +190,9 @@ func TestCommentMQ_Performance(t *testing.T) {
 
 	msgCount := 0
 	start := time.Now()
-	commentMQ.Consume(func(msg CommentMessage) {
+	commentMQ.Consume(context.Background(), func(msg CommentMessage) error {
 		msgCount++
+		return nil
 	})
 
 	go func() {

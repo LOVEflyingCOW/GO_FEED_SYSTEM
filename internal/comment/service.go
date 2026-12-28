@@ -9,25 +9,150 @@ import (
 
 	"feedsystem_video_go/internal/account"
 	"feedsystem_video_go/internal/apierror"
+	"feedsystem_video_go/internal/message"
+	"feedsystem_video_go/internal/moderation"
+	mqcomment "feedsystem_video_go/internal/mq/comment"
 	"feedsystem_video_go/internal/pkg/logger"
+	"feedsystem_video_go/internal/sse"
 	"feedsystem_video_go/internal/video"
 
 	"gorm.io/gorm"
 )
 
+// mentionRegex 提取 @提及用户的规则，提升为包级变量避免每次调用重复编译
+var mentionRegex = regexp.MustCompile(`@([\p{Han}\w]+)`)
+
+// CommentPublisher 评论消息发布接口，用于将评论写入异步发布到消息队列
+type CommentPublisher interface {
+	PublishCreate(comment mqcomment.CommentMessage) error
+	PublishDelete(comment mqcomment.CommentMessage) error
+}
+
 // CommentService 评论业务逻辑层
 type CommentService struct {
-	commentRepository *CommentRepository
-	accountRepository *account.AccountRepository
-	videoRepository   *video.VideoRepository
+	commentRepository CommentRepo
+	accountRepository account.AccountRepo
+	videoRepository   video.VideoRepo
+	messageRepository *message.MessageRepository
+	publisher         CommentPublisher
+	hub               *sse.Hub
+	moderationAuditor moderation.Auditor
 }
 
 // NewCommentService 创建评论Service实例
-func NewCommentService(commentRepository *CommentRepository, accountRepository *account.AccountRepository, videoRepository *video.VideoRepository) *CommentService {
+func NewCommentService(commentRepository CommentRepo, accountRepository account.AccountRepo, videoRepository video.VideoRepo) *CommentService {
 	return &CommentService{
 		commentRepository: commentRepository,
 		accountRepository: accountRepository,
 		videoRepository:   videoRepository,
+	}
+}
+
+// SetPublisher 注入消息发布器；未注入时评论写操作不发布消息
+func (cs *CommentService) SetPublisher(p CommentPublisher) {
+	cs.publisher = p
+}
+
+// SetMessageRepository 注入私信仓库；未注入时评论创建不生成视频消息
+func (cs *CommentService) SetMessageRepository(mr *message.MessageRepository) {
+	cs.messageRepository = mr
+}
+
+// SetHub 注入SSE Hub；未注入时评论创建不推送实时提醒
+func (cs *CommentService) SetHub(hub *sse.Hub) {
+	cs.hub = hub
+}
+
+// SetModerationAuditor 注入机器审核器；未注入时评论发布后不做内容审核
+func (cs *CommentService) SetModerationAuditor(auditor moderation.Auditor) {
+	cs.moderationAuditor = auditor
+}
+
+func (cs *CommentService) publishComment(c *Comment) {
+	if cs.publisher == nil {
+		return
+	}
+
+	msg := mqcomment.CommentMessage{
+		ID:        c.ID,
+		AccountID: c.AccountID,
+		VideoID:   c.VideoID,
+		Content:   c.Content,
+		ReplyTo:   c.ReplyTo,
+		Mentioned: c.Mentioned,
+	}
+
+	if err := cs.publisher.PublishCreate(msg); err != nil {
+		logger.Warn("CommentService", "publish comment create failed: %v", err)
+	}
+}
+
+func (cs *CommentService) publishDeleteComment(c *Comment) {
+	if cs.publisher == nil {
+		return
+	}
+
+	msg := mqcomment.CommentMessage{
+		ID:        c.ID,
+		AccountID: c.AccountID,
+		VideoID:   c.VideoID,
+		Content:   c.Content,
+		ReplyTo:   c.ReplyTo,
+		Mentioned: c.Mentioned,
+	}
+
+	if err := cs.publisher.PublishDelete(msg); err != nil {
+		logger.Warn("CommentService", "publish comment delete failed: %v", err)
+	}
+}
+
+// createMentionMessages 为评论中被 @的用户各生成一条视频消息记录，
+// 并对在线用户实时推送 mention 通知。
+func (cs *CommentService) createMentionMessages(ctx context.Context, c *Comment, v *video.Video, usernames []string, senderUsername string) {
+	if len(usernames) == 0 {
+		return
+	}
+
+	accounts, err := cs.accountRepository.FindByUsernames(ctx, usernames)
+	if err != nil {
+		logger.Warn("CommentService", "failed to resolve mention usernames: %v", err)
+		return
+	}
+
+	for _, acc := range accounts {
+		if acc == nil || acc.ID == c.AccountID {
+			continue
+		}
+
+		if cs.messageRepository != nil && v != nil {
+			msg := &message.Message{
+				SenderID:   c.AccountID,
+				ReceiverID: acc.ID,
+				Type:       message.MessageTypeVideoMention,
+				Content:    c.Content,
+				VideoID:    c.VideoID,
+				CommentID:  c.ID,
+				Title:      v.Title,
+				CoverURL:   v.CoverURL,
+				IsRead:     false,
+			}
+			if err := cs.messageRepository.SendMessage(ctx, msg); err != nil {
+				logger.Warn("CommentService", "failed to create video mention message: %v", err)
+			}
+		}
+
+		if cs.hub != nil {
+			cs.hub.SendTo(acc.ID, sse.Notification{
+				Type:   "mention",
+				FromID: c.AccountID,
+				From:   senderUsername,
+				Content: map[string]interface{}{
+					"video_id":   c.VideoID,
+					"comment_id": c.ID,
+					"content":    c.Content,
+				},
+			})
+		}
 	}
 }
 
@@ -39,7 +164,8 @@ func (cs *CommentService) CreateComment(ctx context.Context, accountID, videoID 
 	}
 
 	// 校验视频是否存在
-	if _, err := cs.videoRepository.FindByID(ctx, videoID); err != nil {
+	v, err := cs.videoRepository.FindByID(ctx, videoID)
+	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, apierror.ErrVideoNotFound
 		}
@@ -57,7 +183,14 @@ func (cs *CommentService) CreateComment(ctx context.Context, accountID, videoID 
 	}
 
 	// 提取 @提及用户
-	mentioned := extractMentions(content)
+	mentionedUsernames := extractMentionUsernames(content)
+	mentioned := strings.Join(mentionedUsernames, ",")
+
+	// 获取发送者信息
+	acc, err := cs.accountRepository.FindByID(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
 
 	// 创建评论
 	comment := &Comment{
@@ -77,10 +210,17 @@ func (cs *CommentService) CreateComment(ctx context.Context, accountID, videoID 
 		log.Printf("[WARN] [CommentService] failed to increase comment count: %v", err)
 	}
 
-	// 获取用户信息
-	acc, err := cs.accountRepository.FindByID(ctx, accountID)
-	if err != nil {
-		return nil, err
+	// 为被 @用户生成视频消息并推送实时提醒
+	cs.createMentionMessages(ctx, comment, v, mentionedUsernames, acc.Username)
+
+	// 发布评论创建消息
+	cs.publishComment(comment)
+
+	// 异步机器内容审核（可选，未注入审核器时跳过）
+	if cs.moderationAuditor != nil {
+		go func() {
+			cs.moderationAuditor.AuditContent(context.Background(), moderation.TargetComment, comment.ID, comment.Content)
+		}()
 	}
 
 	return &CreateCommentResponse{
@@ -120,6 +260,9 @@ func (cs *CommentService) DeleteComment(ctx context.Context, commentID, accountI
 	if err := cs.videoRepository.DecreaseCommentCount(ctx, comment.VideoID); err != nil {
 		logger.Warn("CommentService", "failed to decrease comment count: %v", err)
 	}
+
+	// 发布评论删除消息
+	cs.publishDeleteComment(comment)
 
 	return nil
 }
@@ -264,15 +407,22 @@ func (cs *CommentService) ListComments(ctx context.Context, videoID uint, page, 
 // extractMentions 提取评论中的 @提及用户
 // "@张三 @李四 这个视频太好看了！"提出"张三,李四"
 func extractMentions(content string) string {
-	//规则
-	re := regexp.MustCompile(`@([\p{Han}\w]+)`)
-	//提取所有匹配项
-	matches := re.FindAllStringSubmatch(content, -1)
+	return strings.Join(extractMentionUsernames(content), ",")
+}
+
+// extractMentionUsernames 提取评论中 @提及的用户名列表（去重、保序）
+func extractMentionUsernames(content string) []string {
+	matches := mentionRegex.FindAllStringSubmatch(content, -1)
+	seen := make(map[string]bool)
 	var mentions []string
 	for _, match := range matches {
 		if len(match) > 1 {
-			mentions = append(mentions, match[1])
+			name := match[1]
+			if !seen[name] {
+				seen[name] = true
+				mentions = append(mentions, name)
+			}
 		}
 	}
-	return strings.Join(mentions, ",")
+	return mentions
 }

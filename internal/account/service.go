@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"feedsystem_video_go/internal/apierror"
@@ -22,14 +23,16 @@ import (
 )
 
 type AccountService struct {
-	accountRepository *AccountRepository
+	accountRepository AccountRepo
 	cache             *redis.Client
+	baseURL           string
 }
 
-func NewAccountService(accountRepository *AccountRepository, cache *redis.Client) *AccountService {
+func NewAccountService(accountRepository AccountRepo, cache *redis.Client, baseURL string) *AccountService {
 	return &AccountService{
 		accountRepository: accountRepository,
 		cache:             cache,
+		baseURL:           baseURL,
 	}
 }
 
@@ -37,6 +40,10 @@ func NewAccountService(accountRepository *AccountRepository, cache *redis.Client
 func (as *AccountService) CreateAccount(ctx context.Context, account *Account) error {
 	if len(account.Password) < 8 {
 		return errors.New("password must be at least 8 characters")
+	}
+
+	if account.Role == "" {
+		account.Role = "user"
 	}
 
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(account.Password), bcrypt.DefaultCost)
@@ -61,7 +68,15 @@ func (as *AccountService) Rename(ctx context.Context, accountID uint, newUsernam
 		return "", errors.New("new_username is required")
 	}
 
-	token, err := auth.GenerateToken(accountID, newUsername)
+	acc, err := as.accountRepository.FindByID(ctx, accountID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", errors.New("account not found")
+		}
+		return "", err
+	}
+
+	token, err := auth.GenerateTokenWithRole(accountID, newUsername, acc.Role)
 	if err != nil {
 		return "", err
 	}
@@ -88,15 +103,15 @@ func (as *AccountService) Rename(ctx context.Context, accountID uint, newUsernam
 }
 
 // ChangePassword 修改密码
-func (as *AccountService) ChangePassword(ctx context.Context, username, oldPassword, newPassword string) error {
+func (as *AccountService) ChangePassword(ctx context.Context, accountID uint, oldPassword, newPassword string) error {
 	if len(newPassword) < 8 {
 		return errors.New("new password must be at least 8 characters")
 	}
 
-	acc, err := as.FindByUsername(ctx, username)
+	acc, err := as.FindByID(ctx, accountID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.New("user not found")
+			return apierror.ErrInvalidPassword
 		}
 		return err
 	}
@@ -146,28 +161,28 @@ func (as *AccountService) FindByUsername(ctx context.Context, username string) (
 }
 
 // Login 登录
-func (as *AccountService) Login(ctx context.Context, username, password string) (string, string, error) {
+func (as *AccountService) Login(ctx context.Context, username, password string) (string, string, *Account, error) {
 	acc, err := as.FindByUsername(ctx, username)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(acc.Password), []byte(password)); err != nil {
-		return "", "", apierror.ErrInvalidPassword
+		return "", "", nil, apierror.ErrInvalidPassword
 	}
 
-	accessToken, err := auth.GenerateToken(acc.ID, acc.Username)
+	accessToken, err := auth.GenerateTokenWithRole(acc.ID, acc.Username, acc.Role)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 
 	refreshToken, err := auth.GenerateRefreshToken(acc.ID)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 
 	if err := as.accountRepository.Login(ctx, acc.ID, accessToken, refreshToken); err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 
 	if as.cache != nil {
@@ -184,7 +199,7 @@ func (as *AccountService) Login(ctx context.Context, username, password string) 
 		}
 	}
 
-	return accessToken, refreshToken, nil
+	return accessToken, refreshToken, acc, nil
 }
 
 // Logout 登出
@@ -235,7 +250,7 @@ func (as *AccountService) Refresh(ctx context.Context, refreshToken string) (str
 		return "", "", apierror.ErrInvalidToken
 	}
 
-	newToken, err := auth.GenerateToken(acc.ID, acc.Username)
+	newToken, err := auth.GenerateTokenWithRole(acc.ID, acc.Username, acc.Role)
 	if err != nil {
 		return "", "", err
 	}
@@ -264,8 +279,22 @@ func (as *AccountService) UploadAvatar(ctx context.Context, accountID uint, file
 		return "", errors.New("account not found")
 	}
 
+	// 校验上传文件：扩展名白名单、大小限制、MIME 类型
+	ext := strings.ToLower(filepath.Ext(file.Filename))
+	allowedExts := map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".gif": true}
+	if !allowedExts[ext] {
+		return "", apierror.ErrInvalidFileType
+	}
+	const maxAvatarSize = 5 << 20
+	if file.Size > maxAvatarSize {
+		return "", apierror.ErrFileTooLarge
+	}
+	contentType := file.Header.Get("Content-Type")
+	if contentType != "" && contentType != "application/octet-stream" && !strings.HasPrefix(contentType, "image/") {
+		return "", apierror.ErrInvalidFileType
+	}
+
 	// 生成唯一文件名
-	ext := filepath.Ext(file.Filename)
 	timestamp := time.Now().Unix()
 	filename := fmt.Sprintf("avatar_%d_%d%s", accountID, timestamp, ext)
 
@@ -294,7 +323,7 @@ func (as *AccountService) UploadAvatar(ctx context.Context, accountID uint, file
 	}
 
 	// 构建头像URL
-	avatarURL := fmt.Sprintf("http://localhost:8081/uploads/%s", filename)
+	avatarURL := fmt.Sprintf("%s/%s", as.baseURL, filename)
 
 	// 更新数据库中的头像URL
 	if err := as.accountRepository.UpdateAvatar(ctx, accountID, avatarURL); err != nil {

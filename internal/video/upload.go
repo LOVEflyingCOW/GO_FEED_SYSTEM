@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"feedsystem_video_go/internal/apierror"
+
 	ffmpeg "github.com/u2takey/ffmpeg-go"
 )
 
@@ -36,7 +38,7 @@ func NewUploadService(videoRepository *VideoRepository, uploadDir, baseURL strin
 // ctx: 上下文对象
 // coverFile: 封面文件（可选）
 // 返回上传结果和错误信息
-func (us *UploadService) UploadVideo(ctx context.Context, accountID uint, username, title, description, tags string, videoFile *multipart.FileHeader, coverFile *multipart.FileHeader) (*UploadVideoResponse, error) {
+func (us *UploadService) UploadVideo(ctx context.Context, accountID uint, username, title, description, tags, visibility string, videoFile *multipart.FileHeader, coverFile *multipart.FileHeader) (*UploadVideoResponse, error) {
 	// 确保上传目录存在
 	if err := os.MkdirAll(us.uploadDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create upload directory: %w", err)
@@ -53,11 +55,13 @@ func (us *UploadService) UploadVideo(ctx context.Context, accountID uint, userna
 	if coverFile != nil {
 		coverPath, err = us.saveFile(coverFile, accountID, "cover")
 		if err != nil {
+			os.Remove(filepath.Join(us.uploadDir, videoPath))
 			return nil, fmt.Errorf("failed to save cover: %w", err)
 		}
 	} else {
 		coverPath, err = us.extractCover(videoPath, accountID)
 		if err != nil {
+			os.Remove(filepath.Join(us.uploadDir, videoPath))
 			return nil, fmt.Errorf("failed to extract cover: %w", err)
 		}
 	}
@@ -75,16 +79,18 @@ func (us *UploadService) UploadVideo(ctx context.Context, accountID uint, userna
 		coverURL = us.baseURL + "/" + coverPath
 	}
 	video := &Video{
-		AccountID:   accountID,
-		Username:    username,
-		Title:       title,
-		VideoPath:   videoPath,
-		CoverPath:   coverPath,
-		PlayURL:     us.baseURL + "/" + videoPath,
-		CoverURL:    coverURL,
-		Duration:    duration,
-		Description: description,
-		Tags:        tags,
+		AccountID:    accountID,
+		Username:     username,
+		Title:        title,
+		VideoPath:    videoPath,
+		CoverPath:    coverPath,
+		PlayURL:      us.baseURL + "/" + videoPath,
+		CoverURL:     coverURL,
+		Duration:     duration,
+		Description:  description,
+		Tags:         tags,
+		Visibility:   visibility,
+		ProcessState: "pending",
 	}
 
 	// 保存视频记录到数据库
@@ -105,6 +111,8 @@ func (us *UploadService) UploadVideo(ctx context.Context, accountID uint, userna
 		Title:       video.Title,
 		Description: video.Description,
 		Tags:        video.Tags,
+		Visibility:  video.Visibility,
+		VideoPath:   videoPath,
 	}, nil
 }
 
@@ -113,8 +121,12 @@ func (us *UploadService) UploadVideo(ctx context.Context, accountID uint, userna
 // fileType: 文件类型标识
 // 返回保存后的文件名和错误信息
 func (us *UploadService) saveFile(file *multipart.FileHeader, accountID uint, fileType string) (string, error) {
+	if err := validateUploadFile(file, fileType); err != nil {
+		return "", err
+	}
+
 	// 生成唯一文件名：accountID_timestamp_pid.ext
-	ext := filepath.Ext(file.Filename)
+	ext := strings.ToLower(filepath.Ext(file.Filename))
 	timestamp := time.Now().Unix()
 	filename := fmt.Sprintf("%d_%d_%d%s", accountID, timestamp, os.Getpid(), ext)
 
@@ -130,16 +142,62 @@ func (us *UploadService) saveFile(file *multipart.FileHeader, accountID uint, fi
 	// 创建目标文件
 	dst, err := os.Create(filePath)
 	if err != nil {
+		os.Remove(filePath)
 		return "", err
 	}
-	defer dst.Close()
 
 	// 复制文件内容
 	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		os.Remove(filePath)
+		return "", err
+	}
+
+	if err := dst.Close(); err != nil {
+		os.Remove(filePath)
 		return "", err
 	}
 
 	return filename, nil
+}
+
+// validateUploadFile 校验上传文件的扩展名、大小和 MIME 类型
+func validateUploadFile(file *multipart.FileHeader, fileType string) error {
+	if file == nil {
+		return apierror.ErrValidation
+	}
+
+	ext := strings.ToLower(filepath.Ext(file.Filename))
+
+	var allowedExts map[string]bool
+	var maxSize int64
+	var mimePrefix string
+	switch fileType {
+	case "video":
+		allowedExts = map[string]bool{".mp4": true, ".mov": true, ".avi": true, ".mkv": true, ".webm": true}
+		maxSize = 200 << 20
+		mimePrefix = "video/"
+	case "cover":
+		allowedExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".gif": true}
+		maxSize = 10 << 20
+		mimePrefix = "image/"
+	default:
+		return apierror.ErrInvalidFileType
+	}
+
+	if !allowedExts[ext] {
+		return apierror.ErrInvalidFileType
+	}
+	if file.Size > maxSize {
+		return apierror.ErrFileTooLarge
+	}
+
+	contentType := file.Header.Get("Content-Type")
+	if contentType != "" && contentType != "application/octet-stream" && !strings.HasPrefix(contentType, mimePrefix) {
+		return apierror.ErrInvalidFileType
+	}
+
+	return nil
 }
 
 // extractCover 从视频中提取封面
@@ -157,6 +215,7 @@ func (us *UploadService) extractCover(videoPath string, accountID uint) (string,
 		OverWriteOutput().
 		Run()
 	if err != nil {
+		os.Remove(coverPath)
 		return "", err
 	}
 

@@ -33,7 +33,7 @@ func (h *LikeHandler) LikeVideo(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.likeService.LikeVideo(c.Request.Context(), accountID, uint(videoID))
+	resp, err := h.likeService.LikeAsync(c.Request.Context(), accountID, uint(videoID))
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -57,7 +57,7 @@ func (h *LikeHandler) UnlikeVideo(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.likeService.UnlikeVideo(c.Request.Context(), accountID, uint(videoID))
+	resp, err := h.likeService.UnlikeAsync(c.Request.Context(), accountID, uint(videoID))
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return

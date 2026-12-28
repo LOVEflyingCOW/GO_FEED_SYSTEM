@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useUserStore } from '@/stores/user';
 import { messageAPI, accountAPI } from '@/api';
-import { ArrowLeft, Send, MoreVertical, User, Search, X } from 'lucide-vue-next';
+import { ArrowLeft, Send, MoreVertical, User, Search, X, MessageCircle } from 'lucide-vue-next';
 
 const router = useRouter();
 const route = useRoute();
@@ -12,17 +12,34 @@ const userStore = useUserStore();
 const conversations = ref<any[]>([]);
 const messages = ref<any[]>([]);
 const currentConversation = ref<number | null>(null);
+const showVideoMessages = ref(false);
+const videoMessages = ref<any[]>([]);
+const videoUnread = ref(0);
 const newMessage = ref('');
 const showSearch = ref(false);
 const searchQuery = ref('');
 const searchResults = ref<any[]>([]);
 const isLoading = ref(false);
 const messagesContainer = ref<HTMLElement | null>(null);
+const sseStatus = ref<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('disconnected');
 
-const scrollToBottom = async () => {
+const sseStatusText = computed(() => {
+  switch (sseStatus.value) {
+    case 'connecting': return '连接中';
+    case 'connected': return '实时';
+    case 'reconnecting': return '重连中';
+    case 'disconnected': return '已断开';
+    default: return '';
+  }
+});
+
+const scrollToBottom = async (smooth = false) => {
   await nextTick();
   if (messagesContainer.value) {
-    messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight;
+    messagesContainer.value.scrollTo({
+      top: messagesContainer.value.scrollHeight,
+      behavior: smooth ? 'smooth' : 'auto'
+    });
   }
 };
 
@@ -39,18 +56,38 @@ const loadConversations = async () => {
     const cachedConversations = localStorage.getItem(cacheKey);
     if (cachedConversations) {
       try {
-        conversations.value = JSON.parse(cachedConversations);
-        console.log('Loaded conversations from cache:', conversations.value);
+        const parsed = JSON.parse(cachedConversations);
+        if (Array.isArray(parsed)) {
+          // 从缓存加载后，重新计算时间显示
+          conversations.value = parsed.map((conv: any) => ({
+            ...conv,
+            time: conv.updated_at ? formatTime(conv.updated_at) : '刚刚'
+          }));
+          console.log('Loaded conversations from cache:', conversations.value.length, 'items');
+        }
       } catch (e) {
         console.error('Failed to parse cached conversations:', e);
+        conversations.value = [];
       }
+    } else {
+      conversations.value = [];
+    }
+    
+    // 如果用户未登录，只显示缓存数据
+    if (!userStore.isLoggedIn()) {
+      console.log('User not logged in, using cached conversations only');
+      return;
     }
     
     // 然后从API获取最新数据
     const response = await messageAPI.getConversations();
     console.log('Conversations response:', response);
+    if (response && Array.isArray(response) && response.length > 0) {
+      console.log('First conversation updated_at:', response[0].updated_at);
+      console.log('First conversation updated_at type:', typeof response[0].updated_at);
+    }
     
-    if (response && Array.isArray(response)) {
+    if (response && Array.isArray(response) && response.length > 0) {
       const newConversations = response.map((conv: any) => ({
         id: conv.user_id,
         name: conv.username,
@@ -58,11 +95,12 @@ const loadConversations = async () => {
         last_message: conv.last_message,
         unread: conv.unread_count || 0,
         time: conv.updated_at ? formatTime(conv.updated_at) : '刚刚',
-        updated_at: conv.updated_at
+        updated_at: conv.updated_at,
+        raw_time: conv.updated_at  // 保存原始时间用于调试
       }));
       
       conversations.value = newConversations;
-      console.log('Loaded conversations from API:', conversations.value);
+      console.log('Loaded conversations from API:', conversations.value.length, 'items');
       
       // 保存到本地缓存（按用户隔离）
       localStorage.setItem(cacheKey, JSON.stringify(newConversations));
@@ -83,19 +121,32 @@ const updateConversationsCache = () => {
 
 const formatTime = (timeStr: string) => {
   if (!timeStr) return '刚刚';
+  
+  // 尝试解析ISO格式时间，处理可能的时区问题
   const date = new Date(timeStr);
+  
+  // 检查是否解析成功（Invalid Date）
+  if (isNaN(date.getTime())) {
+    console.warn('Invalid date string:', timeStr);
+    return '刚刚';
+  }
+  
   const now = new Date();
   const diff = now.getTime() - date.getTime();
   const minutes = Math.floor(diff / 60000);
   const hours = Math.floor(diff / 3600000);
   const days = Math.floor(diff / 86400000);
   
+  console.log('formatTime debug:', { timeStr, date: date.toISOString(), now: now.toISOString(), diff, minutes, hours, days });
+  
   if (minutes < 1) return '刚刚';
   if (minutes < 60) return minutes + '分钟前';
   if (hours < 24) return hours + '小时前';
   if (days < 7) return days + '天前';
+  if (days < 30) return Math.floor(days / 7) + '周前';
   
-  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  // 超过30天显示日期
+  return date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
 };
 
 const initSSE = () => {
@@ -106,6 +157,7 @@ const initSSE = () => {
   
   const connectSSE = async () => {
     abortController = new AbortController();
+    sseStatus.value = hasConnectedOnce ? 'reconnecting' : 'connecting';
     
     try {
       const response = await fetch('/api/v1/sse', {
@@ -120,24 +172,31 @@ const initSSE = () => {
       
       if (!response.ok) {
         console.error('SSE connection failed:', response.status);
+        sseStatus.value = 'disconnected';
+        setTimeout(connectSSE, 3000);
         return;
       }
       
       const reader = response.body?.getReader();
       if (!reader) {
         console.error('Failed to get reader');
+        sseStatus.value = 'disconnected';
+        setTimeout(connectSSE, 3000);
         return;
       }
       
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
       
+      sseStatus.value = 'connected';
+      hasConnectedOnce = true;
       console.log('SSE connected');
       
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
           console.log('SSE connection closed');
+          sseStatus.value = 'disconnected';
           setTimeout(connectSSE, 3000);
           break;
         }
@@ -162,6 +221,8 @@ const initSSE = () => {
                 const data = JSON.parse(jsonStr);
                 if (data.type === 'message') {
                   handleNewMessage(data);
+                } else if (data.type === 'mention') {
+                  loadVideoMessages();
                 }
               }
             } catch (err) {
@@ -172,6 +233,7 @@ const initSSE = () => {
       }
     } catch (err) {
       console.error('SSE error:', err);
+      sseStatus.value = 'disconnected';
       setTimeout(connectSSE, 3000);
     }
   };
@@ -185,25 +247,33 @@ const handleNewMessage = (notification: any) => {
   const now = new Date();
   const nowStr = now.toISOString();
   
-  // 更新消息列表
+  // 更新消息列表（对重连重放做幂等去重）
   if (currentConversation.value === fromId) {
-    messages.value.push({
-      id: Date.now(),
-      sender_id: fromId,
-      content: content,
-      time: now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-      isMe: false
-    });
+    const lastMsg = messages.value[messages.value.length - 1];
+    const isDuplicate = lastMsg && !lastMsg.isMe && lastMsg.sender_id === fromId && lastMsg.content === content;
     
-    // 如果正在当前聊天窗口，滚动到底部
-    scrollToBottom();
+    if (!isDuplicate) {
+      messages.value.push({
+        id: Date.now(),
+        sender_id: fromId,
+        content: content,
+        time: now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+        isMe: false
+      });
+      
+      // 如果正在当前聊天窗口，平滑滚动到底部
+      scrollToBottom(true);
+    }
   }
   
-  // 更新会话列表
+  // 更新会话列表（同样做幂等去重，避免重连导致未读数重复累加）
   const existingConv = conversations.value.find(c => c.id === fromId);
   if (existingConv) {
+    const isDuplicateConv = existingConv.last_message === content;
     existingConv.last_message = content;
-    existingConv.unread++;
+    if (!isDuplicateConv) {
+      existingConv.unread = (existingConv.unread || 0) + 1;
+    }
     existingConv.time = formatTime(nowStr);
     existingConv.updated_at = nowStr;
   } else {
@@ -224,11 +294,13 @@ const handleNewMessage = (notification: any) => {
 };
 
 let abortController: AbortController | null = null;
+let hasConnectedOnce = false;
 
 const closeSSE = () => {
   if (abortController) {
     abortController.abort();
     abortController = null;
+    sseStatus.value = 'disconnected';
     console.log('SSE disconnected');
   }
 };
@@ -281,6 +353,42 @@ const selectConversation = (id: number) => {
   loadMessages(id);
 };
 
+const loadVideoMessages = async () => {
+  try {
+    const response = await messageAPI.getVideoMessages(1, 50);
+    videoMessages.value = response.messages.map((msg: any) => ({
+      ...msg,
+      time: msg.created_at ? formatTime(msg.created_at) : '刚刚'
+    }));
+    videoUnread.value = response.unread_count || 0;
+  } catch (err) {
+    console.error('Failed to load video messages:', err);
+  }
+};
+
+const openVideoMessage = async (msg: any) => {
+  if (!msg.is_read) {
+    try {
+      await messageAPI.markVideoMessageAsRead(msg.id);
+      msg.is_read = true;
+      videoUnread.value = Math.max(0, videoUnread.value - 1);
+    } catch (err) {
+      console.error('Failed to mark video message as read:', err);
+    }
+  }
+
+  const query: any = { video_id: msg.video_id };
+  if (msg.comment_id) {
+    query.comment_id = msg.comment_id;
+  }
+  router.push({ path: '/', query });
+};
+
+const backToConversations = () => {
+  showVideoMessages.value = false;
+  currentConversation.value = null;
+};
+
 const sendMessage = async () => {
   if (!newMessage.value.trim() || !currentConversation.value) return;
   
@@ -326,31 +434,85 @@ const loadSearchHistory = () => {
   const history = localStorage.getItem('search_history');
   if (history) {
     try {
-      searchHistory.value = JSON.parse(history);
+      const parsed = JSON.parse(history);
+      if (Array.isArray(parsed)) {
+        // 加载时也进行去重
+        searchHistory.value = deduplicateSearchHistory(parsed);
+      } else {
+        searchHistory.value = [];
+      }
     } catch (e) {
       searchHistory.value = [];
     }
   }
+  console.log('Loaded search history:', searchHistory.value);
+};
+
+// 去重搜索历史（保持顺序，最新的在前）
+const deduplicateSearchHistory = (history: string[]): string[] => {
+  if (!history || history.length === 0) return [];
+  
+  const seen = new Map<string, string>(); // key: lowercase, value: original
+  
+  // 遍历历史记录，保留最新的（后面的会覆盖前面的）
+  for (const item of history) {
+    const trimmed = item.trim();
+    const lower = trimmed.toLowerCase();
+    seen.set(lower, trimmed); // 后面的会覆盖前面的，保持最新的
+  }
+  
+  // 反转以保持最新的在前
+  const result = Array.from(seen.values()).reverse();
+  
+  // 只保留前10条
+  if (result.length > 10) {
+    return result.slice(0, 10);
+  }
+  
+  return result;
 };
 
 const saveSearchHistory = () => {
+  // 保存前先去重
+  searchHistory.value = deduplicateSearchHistory(searchHistory.value);
   localStorage.setItem('search_history', JSON.stringify(searchHistory.value));
+  console.log('Saved search history:', searchHistory.value);
 };
 
 const addSearchHistory = (query: string) => {
   if (!query.trim()) return;
   
-  // 移除重复项
-  searchHistory.value = searchHistory.value.filter(item => item !== query);
+  const trimmedQuery = query.trim();
+  console.log('addSearchHistory - query:', trimmedQuery, 'before:', [...searchHistory.value]);
+  
+  // 立即去重一次
+  searchHistory.value = deduplicateSearchHistory(searchHistory.value);
+  
+  // 检查是否已经存在
+  const exists = searchHistory.value.some(
+    item => item.toLowerCase() === trimmedQuery.toLowerCase()
+  );
+  
+  console.log('addSearchHistory - exists:', exists);
+  
+  // 如果已存在，先删除
+  if (exists) {
+    searchHistory.value = searchHistory.value.filter(
+      item => item.toLowerCase() !== trimmedQuery.toLowerCase()
+    );
+    console.log('addSearchHistory - after filter:', [...searchHistory.value]);
+  }
   
   // 添加到开头
-  searchHistory.value.unshift(query);
+  searchHistory.value.unshift(trimmedQuery);
+  console.log('addSearchHistory - after unshift:', [...searchHistory.value]);
   
   // 只保留最近10条记录
   if (searchHistory.value.length > 10) {
     searchHistory.value = searchHistory.value.slice(0, 10);
   }
   
+  // 保存到本地存储
   saveSearchHistory();
 };
 
@@ -359,13 +521,18 @@ const clearSearchHistory = () => {
   saveSearchHistory();
 };
 
-const searchUsers = async () => {
+let searchTimeout: number | null = null;
+
+const searchUsers = async (addToHistory = true) => {
     if (!searchQuery.value.trim()) {
+      searchResults.value = [];
       return;
     }
     
-    // 添加到搜索历史
-    addSearchHistory(searchQuery.value);
+    // 只有非历史记录点击时才添加到搜索历史
+    if (addToHistory) {
+      addSearchHistory(searchQuery.value);
+    }
     
     isLoading.value = true;
     try {
@@ -377,6 +544,23 @@ const searchUsers = async () => {
       isLoading.value = false;
     }
   };
+
+const debouncedSearch = () => {
+  if (searchTimeout) {
+    clearTimeout(searchTimeout);
+  }
+  // 只在停止输入300ms后才执行搜索
+  searchTimeout = window.setTimeout(() => {
+    searchUsers(true);
+  }, 300);
+};
+
+const handleSearchKeydown = (e: KeyboardEvent) => {
+  if (e.key === 'Enter') {
+    // 回车键立即搜索并添加到历史
+    searchUsers(true);
+  }
+};
 
 const startChat = (userId: number, userName: string) => {
   const existingConv = conversations.value.find(c => c.id === userId);
@@ -424,12 +608,54 @@ onUnmounted(() => {
 
 <template>
   <div class="message-page">
-    <div v-if="!currentConversation" class="conversation-list">
+    <div v-if="showVideoMessages" class="conversation-list">
+      <header class="message-header">
+        <button class="back-btn" @click="backToConversations">
+          <ArrowLeft :size="24" />
+        </button>
+        <h1 class="message-title">视频消息</h1>
+        <span v-if="videoUnread > 0" class="video-unread-badge">{{ videoUnread }}</span>
+      </header>
+
+      <div class="conversations-container">
+        <div
+          v-for="msg in videoMessages"
+          :key="msg.id"
+          class="video-message-item"
+          :class="{ unread: !msg.is_read }"
+          @click="openVideoMessage(msg)"
+        >
+          <div class="video-msg-cover">
+            <img v-if="msg.cover_url" :src="msg.cover_url" :alt="msg.title" />
+            <div v-else class="video-msg-cover-placeholder">▶</div>
+          </div>
+          <div class="video-msg-info">
+            <div class="video-msg-header">
+              <span class="video-msg-sender">{{ msg.sender_name }} 评论了你</span>
+              <span class="video-msg-time">{{ msg.time }}</span>
+            </div>
+            <p class="video-msg-content">{{ msg.content }}</p>
+            <span v-if="msg.title" class="video-msg-title">{{ msg.title }}</span>
+          </div>
+          <div v-if="!msg.is_read" class="unread-dot"></div>
+        </div>
+
+        <div v-if="videoMessages.length === 0" class="empty-state">
+          <MessageCircle :size="48" />
+          <p>暂无视频消息</p>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="!currentConversation" class="conversation-list">
       <header class="message-header">
         <button class="back-btn" @click="router.back()">
           <ArrowLeft :size="24" />
         </button>
         <h1 class="message-title">消息</h1>
+        <button class="video-msg-btn" @click="showVideoMessages = true; loadVideoMessages()">
+          <MessageCircle :size="24" />
+        </button>
         <button class="search-btn" @click="showSearch = !showSearch">
           <Search :size="24" />
         </button>
@@ -443,7 +669,8 @@ onUnmounted(() => {
             type="text" 
             placeholder="搜索用户..." 
             class="search-input"
-            @input="searchUsers"
+            @input="debouncedSearch"
+            @keydown="handleSearchKeydown"
           />
           <button v-if="searchQuery" class="clear-btn" @click="clearSearch">
             <X :size="18" />
@@ -479,7 +706,7 @@ onUnmounted(() => {
             v-for="(item, index) in searchHistory" 
             :key="index"
             class="history-item"
-            @click="searchQuery = item; searchUsers()"
+            @click="searchQuery = item; searchUsers(false)"
           >
             <Search :size="16" />
             <span>{{ item }}</span>
@@ -530,6 +757,7 @@ onUnmounted(() => {
         </button>
         <div class="chat-title">
           <span class="chat-name">{{ conversations.find(c => c.id === currentConversation)?.name }}</span>
+          <span class="sse-status" :class="sseStatus">{{ sseStatusText }}</span>
         </div>
         <button class="more-btn">
           <MoreVertical :size="24" />
@@ -545,7 +773,7 @@ onUnmounted(() => {
         >
           <div class="message-content">
             <p>{{ msg.content }}</p>
-            <span class="message-time">{{ msg.created_at || msg.time }}</span>
+            <span class="message-time">{{ msg.created_at ? formatTime(msg.created_at) : (msg.time || '刚刚') }}</span>
           </div>
         </div>
 
@@ -573,7 +801,9 @@ onUnmounted(() => {
 <style scoped>
 .message-page {
   min-height: 100vh;
-  background: #000;
+  background: linear-gradient(180deg, #0f0f0f 0%, #1a1a2e 100%);
+  color: #fff;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 
 .conversation-list {
@@ -587,20 +817,150 @@ onUnmounted(() => {
   top: 0;
   left: 0;
   right: 0;
-  height: 56px;
-  background: rgba(0, 0, 0, 0.9);
+  height: 60px;
+  background: rgba(15, 15, 15, 0.95);
+  backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
   padding: 0 16px;
   z-index: 100;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
 .back-btn, .search-btn {
-  background: none;
+  background: rgba(255, 255, 255, 0.1);
   border: none;
   color: #fff;
   cursor: pointer;
-  padding: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  transition: all 0.2s ease;
+}
+
+.back-btn:hover, .search-btn:hover, .video-msg-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  transform: scale(1.05);
+}
+
+.video-msg-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border: none;
+  color: #fff;
+  cursor: pointer;
+  padding: 10px;
+  border-radius: 12px;
+  transition: all 0.2s ease;
+}
+
+.video-unread-badge {
+  background: linear-gradient(135deg, #ff0050, #ff2d55);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(255, 45, 85, 0.4);
+}
+
+.video-message-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 16px;
+  margin-bottom: 10px;
+  cursor: pointer;
+  transition: all 0.25s ease;
+}
+
+.video-message-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 45, 85, 0.3);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.video-message-item.unread {
+  border-color: rgba(255, 45, 85, 0.25);
+}
+
+.video-msg-cover {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+
+.video-msg-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.video-msg-cover-placeholder {
+  font-size: 18px;
+  color: #ff2d55;
+}
+
+.video-msg-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.video-msg-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.video-msg-sender {
+  font-weight: 600;
+  font-size: 15px;
+  color: #fff;
+}
+
+.video-msg-time {
+  color: #777;
+  font-size: 12px;
+}
+
+.video-msg-content {
+  margin: 0 0 6px 0;
+  color: #ddd;
+  font-size: 14px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.video-msg-title {
+  color: #888;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+
+.unread-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff0050, #ff2d55);
+  flex-shrink: 0;
+  margin-top: 6px;
+  box-shadow: 0 0 8px rgba(255, 45, 85, 0.6);
 }
 
 .message-title {
@@ -608,29 +968,41 @@ onUnmounted(() => {
   text-align: center;
   margin: 0;
   font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
 }
 
 .search-box-container {
   position: fixed;
-  top: 56px;
+  top: 60px;
   left: 0;
   right: 0;
-  background: #000;
-  padding: 12px 16px;
+  background: linear-gradient(180deg, #0f0f0f 0%, #1a1a2e 100%);
+  padding: 16px;
   z-index: 99;
 }
 
 .search-box {
   display: flex;
   align-items: center;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 24px;
-  padding: 8px 16px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 28px;
+  padding: 12px 20px;
+  transition: all 0.2s ease;
+}
+
+.search-box:focus-within {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 45, 85, 0.5);
+  box-shadow: 0 0 20px rgba(255, 45, 85, 0.1);
 }
 
 .search-box svg {
-  color: #999;
-  margin-right: 12px;
+  color: #666;
+  margin-right: 14px;
+  width: 20px;
+  height: 20px;
 }
 
 .search-input {
@@ -642,85 +1014,126 @@ onUnmounted(() => {
   outline: none;
 }
 
+.search-input::placeholder {
+  color: #666;
+}
+
 .clear-btn {
-  background: none;
+  background: rgba(255, 255, 255, 0.1);
   border: none;
   color: #999;
   cursor: pointer;
-  padding: 4px;
+  padding: 6px;
+  border-radius: 50%;
+  transition: all 0.2s ease;
+}
+
+.clear-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
 }
 
 .search-results {
-  margin-top: 12px;
-  max-height: 300px;
+  margin-top: 16px;
+  max-height: 320px;
   overflow-y: auto;
 }
 
+.search-results::-webkit-scrollbar {
+  width: 4px;
+}
+
+.search-results::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.search-results::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+}
+
 .search-history {
-  margin-top: 12px;
+  margin-top: 16px;
 }
 
 .history-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
+  padding: 0 4px;
 }
 
 .history-title {
-  color: #999;
+  color: #888;
   font-size: 14px;
+  font-weight: 500;
 }
 
 .clear-history-btn {
   background: none;
   border: none;
-  color: #999;
-  font-size: 12px;
+  color: #888;
+  font-size: 13px;
   cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 8px;
+  transition: all 0.2s ease;
 }
 
 .clear-history-btn:hover {
   color: #fff;
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .history-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 8px;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
   cursor: pointer;
   color: #999;
+  transition: all 0.2s ease;
 }
 
 .history-item:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.08);
   color: #fff;
+  transform: translateX(4px);
+}
+
+.history-item svg {
+  width: 18px;
+  height: 18px;
+  opacity: 0.6;
 }
 
 .search-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px;
+  gap: 14px;
+  padding: 14px 16px;
   cursor: pointer;
-  border-radius: 8px;
+  border-radius: 12px;
+  transition: all 0.2s ease;
 }
 
 .search-item:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.08);
+  transform: translateX(4px);
 }
 
 .user-avatar-container {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   background: linear-gradient(135deg, #ff0050, #ff2d55);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  box-shadow: 0 4px 12px rgba(255, 45, 85, 0.3);
 }
 
 .user-avatar-img {
@@ -731,33 +1144,45 @@ onUnmounted(() => {
 
 .user-name {
   font-size: 16px;
+  font-weight: 500;
 }
 
 .conversations-container {
   flex: 1;
-  padding: 72px 16px 16px;
+  padding: 92px 16px 16px;
 }
 
 .conversation-item {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   padding: 16px;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 12px;
-  margin-bottom: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 16px;
+  margin-bottom: 10px;
   cursor: pointer;
+  transition: all 0.25s ease;
+}
+
+.conversation-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 45, 85, 0.3);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
 }
 
 .conv-avatar {
-  width: 50px;
-  height: 50px;
+  width: 52px;
+  height: 52px;
   background: linear-gradient(135deg, #ff0050, #ff2d55);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(255, 45, 85, 0.3);
 }
 
 .conv-avatar-img {
@@ -768,28 +1193,34 @@ onUnmounted(() => {
 
 .conv-info {
   flex: 1;
+  min-width: 0;
 }
 
 .conv-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .conv-name {
-  font-weight: bold;
+  font-weight: 600;
   font-size: 16px;
+  color: #fff;
 }
 
 .conv-time {
-  color: #999;
+  color: #777;
   font-size: 12px;
+  font-weight: 500;
+  padding: 2px 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 10px;
 }
 
 .conv-last-message {
   margin: 0;
-  color: #999;
+  color: #888;
   font-size: 14px;
   white-space: nowrap;
   overflow: hidden;
@@ -797,12 +1228,15 @@ onUnmounted(() => {
 }
 
 .unread-badge {
-  background: #ff2d55;
+  background: linear-gradient(135deg, #ff0050, #ff2d55);
   color: #fff;
   font-size: 12px;
-  font-weight: bold;
-  padding: 2px 8px;
-  border-radius: 10px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 14px;
+  min-width: 20px;
+  text-align: center;
+  box-shadow: 0 2px 8px rgba(255, 45, 85, 0.4);
 }
 
 .empty-state {
@@ -810,27 +1244,38 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 60px 20px;
+  padding: 80px 20px;
 }
 
 .empty-state svg {
   color: #333;
-  margin-bottom: 16px;
+  margin-bottom: 20px;
+  width: 64px;
+  height: 64px;
 }
 
 .empty-state p {
-  color: #999;
-  margin: 0 0 16px 0;
+  color: #666;
+  margin: 0 0 20px 0;
+  font-size: 15px;
 }
 
 .start-chat-btn {
-  background: #ff2d55;
+  background: linear-gradient(135deg, #ff0050, #ff2d55);
   border: none;
-  border-radius: 20px;
+  border-radius: 25px;
   color: #fff;
-  padding: 10px 24px;
-  font-size: 14px;
+  padding: 12px 32px;
+  font-size: 15px;
+  font-weight: 600;
   cursor: pointer;
+  transition: all 0.25s ease;
+  box-shadow: 0 4px 16px rgba(255, 45, 85, 0.4);
+}
+
+.start-chat-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(255, 45, 85, 0.5);
 }
 
 .chat-view {
@@ -844,13 +1289,15 @@ onUnmounted(() => {
   top: 0;
   left: 0;
   right: 0;
-  height: 56px;
-  background: rgba(0, 0, 0, 0.9);
+  height: 60px;
+  background: rgba(15, 15, 15, 0.95);
+  backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 16px;
   z-index: 100;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
 .chat-title {
@@ -860,21 +1307,66 @@ onUnmounted(() => {
 
 .chat-name {
   font-size: 18px;
-  font-weight: bold;
+  font-weight: 600;
+}
+
+.sse-status {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+
+.sse-status.connected {
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.12);
+}
+
+.sse-status.connecting,
+.sse-status.reconnecting {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
+}
+
+.sse-status.disconnected {
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.12);
 }
 
 .more-btn {
-  background: none;
+  background: rgba(255, 255, 255, 0.1);
   border: none;
   color: #fff;
   cursor: pointer;
-  padding: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  transition: all 0.2s ease;
+}
+
+.more-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
 }
 
 .messages-container {
   flex: 1;
-  padding: 72px 16px 80px;
+  padding: 76px 16px 88px;
   overflow-y: auto;
+}
+
+.messages-container::-webkit-scrollbar {
+  width: 4px;
+}
+
+.messages-container::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.messages-container::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 2px;
 }
 
 .message-item {
@@ -887,39 +1379,57 @@ onUnmounted(() => {
 }
 
 .message-content {
-  max-width: 70%;
-  padding: 12px 16px;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 16px;
+  max-width: 75%;
+  padding: 14px 18px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  transition: all 0.2s ease;
+}
+
+.message-item:not(.is-me) .message-content {
+  border-bottom-left-radius: 6px;
 }
 
 .is-me .message-content {
-  background: #ff2d55;
+  background: linear-gradient(135deg, #ff0050, #ff2d55);
+  border-bottom-right-radius: 6px;
+  box-shadow: 0 4px 12px rgba(255, 45, 85, 0.3);
 }
 
 .message-content p {
-  margin: 0 0 4px 0;
-  font-size: 14px;
+  margin: 0 0 6px 0;
+  font-size: 15px;
+  line-height: 1.5;
 }
 
 .message-time {
-  font-size: 10px;
-  color: #999;
+  font-size: 11px;
+  color: #777;
+  margin-left: 8px;
 }
 
 .is-me .message-time {
-  color: rgba(255, 255, 255, 0.7);
+  color: rgba(255, 255, 255, 0.8);
 }
 
 .empty-chat {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   height: 100%;
+  color: #444;
+}
+
+.empty-chat svg {
+  width: 80px;
+  height: 80px;
+  margin-bottom: 16px;
 }
 
 .empty-chat p {
-  color: #666;
+  margin: 0;
+  font-size: 15px;
 }
 
 .input-container {
@@ -930,25 +1440,37 @@ onUnmounted(() => {
   display: flex;
   gap: 12px;
   padding: 12px 16px;
-  background: rgba(0, 0, 0, 0.9);
+  background: rgba(15, 15, 15, 0.95);
+  backdrop-filter: blur(10px);
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
 }
 
 .message-input {
   flex: 1;
-  height: 40px;
-  background: rgba(255, 255, 255, 0.1);
-  border: none;
-  border-radius: 20px;
-  padding: 0 16px;
+  height: 44px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 22px;
+  padding: 0 20px;
   color: #fff;
-  font-size: 14px;
+  font-size: 15px;
   outline: none;
+  transition: all 0.2s ease;
+}
+
+.message-input:focus {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 45, 85, 0.5);
+}
+
+.message-input::placeholder {
+  color: #666;
 }
 
 .send-btn {
-  width: 40px;
-  height: 40px;
-  background: #ff2d55;
+  width: 44px;
+  height: 44px;
+  background: linear-gradient(135deg, #ff0050, #ff2d55);
   border: none;
   border-radius: 50%;
   color: #fff;
@@ -956,5 +1478,16 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: all 0.25s ease;
+  box-shadow: 0 4px 12px rgba(255, 45, 85, 0.4);
+}
+
+.send-btn:hover {
+  transform: scale(1.05);
+  box-shadow: 0 6px 16px rgba(255, 45, 85, 0.5);
+}
+
+.send-btn:active {
+  transform: scale(0.95);
 }
 </style>

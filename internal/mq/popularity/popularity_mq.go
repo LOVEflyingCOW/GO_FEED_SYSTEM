@@ -1,6 +1,7 @@
 package mqpopularity
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 
@@ -71,25 +72,25 @@ func (mq *PopularityMQ) PublishComment(videoID, accountID uint) error {
 	})
 }
 
-func (mq *PopularityMQ) Consume(handler func(PopularityMessage)) error {
-	msgs, err := mq.client.Consume(PopularityQueue, "", false, false, false, false, nil)
-	if err != nil {
+func (mq *PopularityMQ) Consume(ctx context.Context, handler func(PopularityMessage) error) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	go func() {
-		for d := range msgs {
-			var msg PopularityMessage
-			if err := json.Unmarshal(d.Body, &msg); err != nil {
-				log.Printf("failed to unmarshal popularity message: %v", err)
-				d.Ack(false)
-				continue
-			}
-
-			handler(msg)
-			d.Ack(false)
+	go mq.client.ConsumeLoop(ctx, PopularityQueue, "", false, false, false, false, nil, func(body []byte) rabbitmq.DeliveryResult {
+		var msg PopularityMessage
+		if err := json.Unmarshal(body, &msg); err != nil {
+			log.Printf("failed to unmarshal popularity message: %v", err)
+			return rabbitmq.DeliveryDrop
 		}
-	}()
+
+		if err := handler(msg); err != nil {
+			log.Printf("failed to handle popularity message: %v", err)
+			return rabbitmq.DeliveryRequeue
+		}
+
+		return rabbitmq.DeliveryAck
+	})
 
 	return nil
 }

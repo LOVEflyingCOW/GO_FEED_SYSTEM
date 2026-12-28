@@ -1,30 +1,117 @@
 package router
 
 import (
+	"context"
+	"strconv"
+	"time"
+
 	"feedsystem_video_go/internal/account"
+	"feedsystem_video_go/internal/aichat"
+	"feedsystem_video_go/internal/aicreate"
+	"feedsystem_video_go/internal/aimetrics"
+	"feedsystem_video_go/internal/aiprofile"
 	"feedsystem_video_go/internal/comment"
 	"feedsystem_video_go/internal/feed"
+	"feedsystem_video_go/internal/game"
 	"feedsystem_video_go/internal/like"
+	"feedsystem_video_go/internal/mall"
 	"feedsystem_video_go/internal/message"
 	"feedsystem_video_go/internal/middleware"
+	"feedsystem_video_go/internal/moderation"
 	"feedsystem_video_go/internal/search"
 	"feedsystem_video_go/internal/social"
 	"feedsystem_video_go/internal/sse"
 	"feedsystem_video_go/internal/video"
+	"feedsystem_video_go/internal/videoai"
+	"feedsystem_video_go/internal/videoai/vectorindex"
 
 	"github.com/gin-gonic/gin"
 )
 
 type Router struct {
-	accountHandler *account.AccountHandler
-	videoHandler   *video.VideoHandler
-	likeHandler    *like.LikeHandler
-	commentHandler *comment.CommentHandler
-	feedHandler    *feed.FeedHandler
-	socialHandler  *social.SocialHandler
-	messageHandler *message.MessageHandler
-	searchHandler  *search.SearchHandler
-	sseHub         *sse.Hub
+	accountHandler    *account.AccountHandler
+	videoHandler      *video.VideoHandler
+	likeHandler       *like.LikeHandler
+	commentHandler    *comment.CommentHandler
+	feedHandler       *feed.FeedHandler
+	socialHandler     *social.SocialHandler
+	messageHandler    *message.MessageHandler
+	searchHandler     *search.SearchHandler
+	mallHandler       *mall.Handler
+	sseHub            *sse.Hub
+	gameHandler       *game.Handler
+	moderationHandler *moderation.Handler
+	aiHandler         *videoai.Handler
+	chatHandler       *aichat.Handler
+	createHandler     *aicreate.Handler
+	profileHandler    *aiprofile.Handler
+	metricsHandler    *aimetrics.Handler
+	analyzeMQ         analyzeAdminMQ  // 可选：AI 分析死信重放
+	embeddingAdmin    embeddingsAdmin // 可选：embedding 版本管理
+	rerankAdmin       rerankAdmin     // 可选：重排运行期开关
+	experimentAdmin   experimentAdmin // 可选：在线实验查询
+	dimensionAdmin    dimensionAdmin  // 可选：维度池运维
+}
+
+// rerankAdmin 是重排开关在 admin 接口中用到的最小能力集合；由 feed.FeedService 实现。
+type rerankAdmin interface {
+	SetRerankEnabled(enabled bool)
+	RerankEnabled() bool
+}
+
+// SetRerankAdmin 注入重排运行期开关；未注入时不注册回滚路由。
+func (r *Router) SetRerankAdmin(admin rerankAdmin) {
+	r.rerankAdmin = admin
+}
+
+// experimentAdmin 是实验配置查询在 admin 接口中用到的最小能力集合；由 feed.FeedService 实现。
+type experimentAdmin interface {
+	ExperimentName() string
+	ExperimentPercent() int
+	ExperimentVariant(accountID uint) string
+}
+
+// SetExperimentAdmin 注入实验查询能力；未注入时不注册实验查询路由。
+func (r *Router) SetExperimentAdmin(admin experimentAdmin) {
+	r.experimentAdmin = admin
+}
+
+// dimensionAdmin 是维度池运维在 admin 接口中用到的能力集合；由 dimensionpool.Admin 实现。
+type dimensionAdmin interface {
+	Stats(ctx context.Context) (map[string]int, error)
+	Rebuild(ctx context.Context, limit int) (int, error)
+	Trim(ctx context.Context, keep int) error
+}
+
+// SetDimensionAdmin 注入维度池运维能力；未注入时不注册维度池路由。
+func (r *Router) SetDimensionAdmin(admin dimensionAdmin) {
+	r.dimensionAdmin = admin
+}
+
+// embeddingsAdmin 是 embedding 版本管理在 admin 接口中用到的最小能力集合。
+// 由 videoai.EmbeddingMaintainer 实现；未注入时相关路由自动跳过。
+type embeddingsAdmin interface {
+	Stats(ctx context.Context) (videoai.EmbeddingStats, error)
+	Rebuild(ctx context.Context, limit int) (videoai.ReembedResult, error)
+	Reload(ctx context.Context) (int, error)
+	Health(ctx context.Context) (vectorindex.Health, error)
+}
+
+// SetEmbeddingsAdmin 注入 embedding 维护器；Router 不直接依赖其具体实现。
+func (r *Router) SetEmbeddingsAdmin(admin embeddingsAdmin) {
+	r.embeddingAdmin = admin
+}
+
+// analyzeAdminMQ 是 AI 分析 MQ 在 admin 接口中用到的最小能力集合。
+// 由 mqai.AIAnalyzeMQ 实现；注入失败时所有 admin 路由自动跳过。
+type analyzeAdminMQ interface {
+	DeadLetterDepth() int
+	ReplayDeadLetter(count int) (int, error)
+}
+
+// SetAnalyzeMQ 在 Router 构造后注入 AI 分析 MQ；Router 不直接依赖 mqai 包。
+func (r *Router) SetAnalyzeMQ(mq analyzeAdminMQ) {
+	r.analyzeMQ = mq
 }
 
 func NewRouter(
@@ -36,18 +123,34 @@ func NewRouter(
 	socialHandler *social.SocialHandler,
 	messageHandler *message.MessageHandler,
 	searchHandler *search.SearchHandler,
+	mallHandler *mall.Handler,
 	sseHub *sse.Hub,
+	gameHandler *game.Handler,
+	moderationHandler *moderation.Handler,
+	aiHandler *videoai.Handler,
+	chatHandler *aichat.Handler,
+	createHandler *aicreate.Handler,
+	profileHandler *aiprofile.Handler,
+	metricsHandler *aimetrics.Handler,
 ) *Router {
 	return &Router{
-		accountHandler: accountHandler,
-		videoHandler:   videoHandler,
-		likeHandler:    likeHandler,
-		commentHandler: commentHandler,
-		feedHandler:    feedHandler,
-		socialHandler:  socialHandler,
-		messageHandler: messageHandler,
-		searchHandler:  searchHandler,
-		sseHub:         sseHub,
+		accountHandler:    accountHandler,
+		videoHandler:      videoHandler,
+		likeHandler:       likeHandler,
+		commentHandler:    commentHandler,
+		feedHandler:       feedHandler,
+		socialHandler:     socialHandler,
+		messageHandler:    messageHandler,
+		searchHandler:     searchHandler,
+		mallHandler:       mallHandler,
+		sseHub:            sseHub,
+		gameHandler:       gameHandler,
+		moderationHandler: moderationHandler,
+		aiHandler:         aiHandler,
+		chatHandler:       chatHandler,
+		createHandler:     createHandler,
+		profileHandler:    profileHandler,
+		metricsHandler:    metricsHandler,
 	}
 }
 
@@ -79,10 +182,15 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 		video.GET("/:id", r.videoHandler.GetVideo)
 		video.GET("/user/:account_id", r.videoHandler.ListVideos)
 		video.POST("/:id/view", r.videoHandler.ReportView)
+		// AI 关闭时不注册相似视频，避免暴露无数据支撑的接口
+		if r.aiHandler != nil {
+			video.GET("/:id/similar", r.aiHandler.SimilarVideos)
+		}
 
 		video.Use(middleware.RequireAuth())
 		{
 			video.POST("/upload", r.videoHandler.UploadVideo)
+			video.PATCH("/:id/visibility", r.videoHandler.UpdateVisibility)
 			video.DELETE("/:id", r.videoHandler.DeleteVideo)
 		}
 	}
@@ -143,12 +251,15 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 	{
 		message.POST("/send", r.messageHandler.SendMessage)
 		message.GET("/conversations", r.messageHandler.GetConversations)
+		message.GET("/video", r.messageHandler.GetVideoMessages)
+		message.PUT("/video/:id/read", r.messageHandler.MarkVideoMessageAsRead)
 		message.GET("/:other_id", r.messageHandler.GetMessages)
 	}
 
 	search := api.Group("/search")
 	{
 		search.GET("/hot", r.searchHandler.GetHotSearches)
+		search.GET("/suggest", r.searchHandler.Suggest)
 
 		search.Use(middleware.RequireAuth())
 		{
@@ -158,5 +269,233 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 		}
 	}
 
+	mallGroup := api.Group("/mall")
+	{
+		mallGroup.GET("/products", r.mallHandler.ListOnSale)
+		mallGroup.GET("/products/:product_id", r.mallHandler.GetProduct)
+
+		mallGroup.Use(middleware.RequireAuth())
+		{
+			mallGroup.POST("/products", r.mallHandler.CreateProduct)
+			mallGroup.PUT("/products/:product_id", r.mallHandler.UpdateProduct)
+			mallGroup.GET("/my/products", r.mallHandler.ListMyProducts)
+
+			mallGroup.POST("/orders", r.mallHandler.CreateOrder)
+			mallGroup.GET("/my/orders", r.mallHandler.ListBuyerOrders)
+			mallGroup.GET("/sales/orders", r.mallHandler.ListSellerOrders)
+			mallGroup.GET("/orders/:order_id", r.mallHandler.GetOrder)
+			mallGroup.POST("/orders/:order_id/pay", r.mallHandler.PayOrder)
+			mallGroup.POST("/orders/:order_id/cancel", r.mallHandler.CancelOrder)
+			mallGroup.POST("/close-timeout-orders", r.mallHandler.TimeoutClose)
+		}
+	}
+
+	gameGroup := api.Group("/game")
+	{
+		gameGroup.GET("/list", r.gameHandler.ListGames)
+		gameGroup.GET("/:id", r.gameHandler.GetGame)
+		gameGroup.GET("/:id/leaderboard", r.gameHandler.GetLeaderboard)
+
+		gameGroup.Use(middleware.RequireAuth())
+		{
+			gameGroup.POST("/upload", r.gameHandler.UploadGame)
+			gameGroup.GET("/my/list", r.gameHandler.ListMyGames)
+			gameGroup.POST("/:id/play", r.gameHandler.ReportPlay)
+			gameGroup.POST("/:id/score", r.gameHandler.SubmitScore)
+			gameGroup.DELETE("/:id", r.gameHandler.DeleteGame)
+		}
+	}
+
+	moderation := api.Group("/moderation")
+	moderation.Use(middleware.RequireAuth())
+	{
+		moderation.POST("/reports", r.moderationHandler.SubmitReport)
+	}
+
+	moderationAdmin := api.Group("/moderation/admin")
+	moderationAdmin.Use(middleware.RequireAuth())
+	moderationAdmin.Use(middleware.RequireAdmin())
+	{
+		moderationAdmin.GET("/reports", r.moderationHandler.ListReports)
+		moderationAdmin.PUT("/reports/:id/review", r.moderationHandler.ReviewReport)
+		moderationAdmin.GET("/records", r.moderationHandler.ListRecords)
+		moderationAdmin.GET("/stats", r.moderationHandler.Stats)
+	}
+
 	api.GET("/sse", r.sseHub.ServeSSE)
+
+	// AI 内容分析运维接口：AI 关闭时不注册任何路由
+	if r.aiHandler != nil {
+		aiAdmin := api.Group("/ai/admin")
+		aiAdmin.Use(middleware.RequireAuth())
+		aiAdmin.Use(middleware.RequireAdmin())
+		{
+			aiAdmin.POST("/analyze/:video_id", r.aiHandler.AnalyzeVideo)
+			aiAdmin.GET("/videos/:video_id", r.aiHandler.GetVideoMeta)
+			if r.metricsHandler != nil {
+				aiAdmin.GET("/metrics", r.metricsHandler.Metrics)
+				aiAdmin.GET("/metrics/prometheus", r.metricsHandler.Prometheus)
+			}
+			if r.profileHandler != nil {
+				aiAdmin.GET("/profile/stats", r.profileHandler.Stats)
+				aiAdmin.GET("/profile/export", r.profileHandler.Export)
+				aiAdmin.GET("/profile/variants", r.profileHandler.VariantStats)
+				aiAdmin.GET("/profile/:account_id", r.profileHandler.AdminProfile)
+				aiAdmin.POST("/profile/:account_id/rebuild", r.profileHandler.RebuildProfile)
+			}
+			if r.experimentAdmin != nil {
+				aiAdmin.GET("/experiment", func(c *gin.Context) {
+					c.JSON(200, gin.H{
+						"name":    r.experimentAdmin.ExperimentName(),
+						"percent": r.experimentAdmin.ExperimentPercent(),
+					})
+				})
+				aiAdmin.GET("/experiment/variant", func(c *gin.Context) {
+					accountID, err := strconv.ParseUint(c.Query("account_id"), 10, 64)
+					if err != nil || accountID == 0 {
+						c.JSON(400, gin.H{"error": "account_id 非法"})
+						return
+					}
+					variant := r.experimentAdmin.ExperimentVariant(uint(accountID))
+					c.JSON(200, gin.H{"account_id": accountID, "variant": variant})
+				})
+			}
+			if r.rerankAdmin != nil {
+				aiAdmin.GET("/rerank", func(c *gin.Context) {
+					c.JSON(200, gin.H{"enabled": r.rerankAdmin.RerankEnabled()})
+				})
+				aiAdmin.POST("/rerank", func(c *gin.Context) {
+					var req struct {
+						Enabled *bool `json:"enabled"`
+					}
+					if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
+						c.JSON(400, gin.H{"error": "enabled 必填"})
+						return
+					}
+					r.rerankAdmin.SetRerankEnabled(*req.Enabled)
+					c.JSON(200, gin.H{"enabled": r.rerankAdmin.RerankEnabled()})
+				})
+			}
+			if r.dimensionAdmin != nil {
+				aiAdmin.GET("/dimensions", func(c *gin.Context) {
+					stats, err := r.dimensionAdmin.Stats(c.Request.Context())
+					if err != nil {
+						c.JSON(500, gin.H{"error": err.Error()})
+						return
+					}
+					c.JSON(200, gin.H{"sizes": stats})
+				})
+				aiAdmin.POST("/dimensions/rebuild", func(c *gin.Context) {
+					var req struct {
+						Limit int `json:"limit"`
+					}
+					_ = c.ShouldBindJSON(&req)
+					count, err := r.dimensionAdmin.Rebuild(c.Request.Context(), req.Limit)
+					if err != nil {
+						c.JSON(500, gin.H{"error": err.Error()})
+						return
+					}
+					c.JSON(200, gin.H{"indexed": count})
+				})
+				aiAdmin.POST("/dimensions/trim", func(c *gin.Context) {
+					var req struct {
+						Keep int `json:"keep"`
+					}
+					_ = c.ShouldBindJSON(&req)
+					if req.Keep <= 0 {
+						req.Keep = 500
+					}
+					if err := r.dimensionAdmin.Trim(c.Request.Context(), req.Keep); err != nil {
+						c.JSON(500, gin.H{"error": err.Error()})
+						return
+					}
+					c.JSON(200, gin.H{"keep": req.Keep})
+				})
+			}
+			if r.embeddingAdmin != nil {
+				aiAdmin.GET("/embeddings/health", func(c *gin.Context) {
+					health, err := r.embeddingAdmin.Health(c.Request.Context())
+					if err != nil {
+						c.JSON(500, gin.H{"error": err.Error()})
+						return
+					}
+					c.JSON(200, health)
+				})
+				aiAdmin.GET("/embeddings/stats", func(c *gin.Context) {
+					stats, err := r.embeddingAdmin.Stats(c.Request.Context())
+					if err != nil {
+						c.JSON(500, gin.H{"error": err.Error()})
+						return
+					}
+					c.JSON(200, stats)
+				})
+				aiAdmin.POST("/embeddings/reload", func(c *gin.Context) {
+					count, err := r.embeddingAdmin.Reload(c.Request.Context())
+					if err != nil {
+						c.JSON(500, gin.H{"error": err.Error()})
+						return
+					}
+					c.JSON(200, gin.H{"loaded": count})
+				})
+				aiAdmin.POST("/embeddings/rebuild", func(c *gin.Context) {
+					limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
+					result, err := r.embeddingAdmin.Rebuild(c.Request.Context(), limit)
+					if err != nil {
+						c.JSON(500, gin.H{"error": err.Error()})
+						return
+					}
+					c.JSON(200, result)
+				})
+			}
+			if r.analyzeMQ != nil {
+				aiAdmin.GET("/analyze/dlq", func(c *gin.Context) {
+					depth := r.analyzeMQ.DeadLetterDepth()
+					c.JSON(200, gin.H{"queue": "ai_analyze_dlq", "depth": depth})
+				})
+				aiAdmin.POST("/analyze/dlq/replay", func(c *gin.Context) {
+					count, _ := strconv.Atoi(c.DefaultQuery("count", "1"))
+					replayed, err := r.analyzeMQ.ReplayDeadLetter(count)
+					if err != nil {
+						c.JSON(500, gin.H{"error": err.Error()})
+						return
+					}
+					c.JSON(200, gin.H{"replayed": replayed, "count_param": count})
+				})
+			}
+		}
+	}
+
+	// 对话式检索：AI 关闭时不注册接口，前端会收到 404 并降级到普通搜索
+	if r.chatHandler != nil {
+		aiChat := api.Group("/ai/chat")
+		aiChat.Use(middleware.RequireAuth())
+		{
+			aiChat.POST("/stream", middleware.AccountRateLimitMiddleware(30, time.Minute), r.chatHandler.Stream)
+			aiChat.GET("/conversations", r.chatHandler.ListConversations)
+			aiChat.GET("/conversations/:id/messages", r.chatHandler.ListMessages)
+			aiChat.DELETE("/conversations/:id", r.chatHandler.DeleteConversation)
+		}
+	}
+
+	// AI 创作辅助：只返回草稿，发布仍走上传与评论原接口
+	if r.createHandler != nil {
+		aiWrite := api.Group("/ai")
+		aiWrite.Use(middleware.RequireAuth())
+		{
+			aiWrite.POST("/draft", middleware.AccountRateLimitMiddleware(30, time.Minute), r.createHandler.SuggestDraft)
+			aiWrite.POST("/videos/:id/draft", middleware.AccountRateLimitMiddleware(30, time.Minute), r.createHandler.VideoDraft)
+			aiWrite.POST("/comments/:comment_id/reply", middleware.AccountRateLimitMiddleware(30, time.Minute), r.createHandler.CommentReply)
+		}
+	}
+
+	// 兴趣画像：AI 关闭时不注册，避免前端上报无落点的行为事件
+	if r.profileHandler != nil {
+		aiProfile := api.Group("/ai/profile")
+		aiProfile.Use(middleware.RequireAuth())
+		{
+			aiProfile.POST("/events", middleware.AccountRateLimitMiddleware(120, time.Minute), r.profileHandler.RecordEvents)
+			aiProfile.GET("", r.profileHandler.Get)
+			aiProfile.DELETE("", r.profileHandler.Clear)
+		}
+	}
 }
