@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { accountAPI } from '@/api'
+import { accountAPI, clearSession, refreshAccessToken } from '@/api'
 import type { LoginResponse, Profile } from '@/types'
 
 export const useUserStore = defineStore('user', () => {
@@ -39,20 +39,26 @@ export const useUserStore = defineStore('user', () => {
       usernameStore.value = ''
       roleStore.value = ''
       profile.value = null
-      localStorage.removeItem('token')
-      localStorage.removeItem('refresh_token')
-      localStorage.removeItem('account_id')
-      localStorage.removeItem('username')
-      localStorage.removeItem('role')
+      clearSession()
     }
   }
 
+  // 重新从本地存储读取登录状态。拦截器刷新 token 后只会写本地存储，store 里的值需要在这里同步。
+  const syncFromStorage = () => {
+    token.value = localStorage.getItem('token') || ''
+    refreshToken.value = localStorage.getItem('refresh_token') || ''
+    accountId.value = parseInt(localStorage.getItem('account_id') || '0', 10)
+    usernameStore.value = localStorage.getItem('username') || ''
+    roleStore.value = localStorage.getItem('role') || ''
+  }
+
   const refresh = async () => {
-    const res = await accountAPI.refresh(refreshToken.value)
-    token.value = res.data.token
-    refreshToken.value = res.data.refresh_token
-    localStorage.setItem('token', res.data.token)
-    localStorage.setItem('refresh_token', res.data.refresh_token)
+    // 响应拦截器已经把响应解包成数据，这里直接拿 token 字段
+    const newToken = await refreshAccessToken()
+    if (!newToken) {
+      throw new Error('refresh token is invalid or expired')
+    }
+    syncFromStorage()
   }
 
   const setProfile = (p: Profile) => {

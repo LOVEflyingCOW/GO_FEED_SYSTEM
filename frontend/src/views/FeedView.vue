@@ -6,6 +6,7 @@ import { feedAPI, likeAPI, commentAPI, socialAPI, videoAPI } from '@/api';
 import { suggestCommentReply, reportProfileEvents } from '@/api/ai';
 import type { ProfileAction, ProfileEventInput } from '@/api/ai';
 import type { FeedItem } from '@/types';
+import { isTypingTarget } from '@/utils/dom';
 import { Heart, MessageCircle, Send, Home, Search, PlusCircle, MessageCircle as MsgIcon, User, Flame, Users, Hash, Pause, Play, Store, Gamepad2, ShieldCheck, Sparkles } from 'lucide-vue-next';
 
 const router = useRouter();
@@ -571,6 +572,8 @@ onMounted(() => {
   window.addEventListener('resize', handleResize);
   
   const handleKeydown = (e: KeyboardEvent) => {
+    // 焦点在输入框里时，空格和方向键是用来打字和移动光标的，不能当成快捷键
+    if (isTypingTarget(e.target)) return;
     if (allItems.value.length === 0) return;
     
     if (e.key === 'ArrowDown') {

@@ -3,13 +3,15 @@ import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useUserStore } from '@/stores/user';
 import { messageAPI, accountAPI } from '@/api';
-import { ArrowLeft, Send, MoreVertical, User, Search, X, MessageCircle } from 'lucide-vue-next';
+import { ArrowLeft, Send, MoreVertical, User, Search, X, MessageCircle, AlertCircle } from 'lucide-vue-next';
 
 const router = useRouter();
 const route = useRoute();
 const userStore = useUserStore();
 
 const conversations = ref<any[]>([]);
+// 会话列表接口是否加载失败：为 true 时显示错误提示和重试按钮，而不是让人误以为没有消息
+const conversationsError = ref(false);
 const messages = ref<any[]>([]);
 const currentConversation = ref<number | null>(null);
 const showVideoMessages = ref(false);
@@ -81,13 +83,10 @@ const loadConversations = async () => {
     
     // 然后从API获取最新数据
     const response = await messageAPI.getConversations();
-    console.log('Conversations response:', response);
-    if (response && Array.isArray(response) && response.length > 0) {
-      console.log('First conversation updated_at:', response[0].updated_at);
-      console.log('First conversation updated_at type:', typeof response[0].updated_at);
-    }
-    
-    if (response && Array.isArray(response) && response.length > 0) {
+    conversationsError.value = false;
+
+    if (response && Array.isArray(response)) {
+      // 服务端是唯一的事实来源：返回空列表就清空显示和缓存，不保留过期的本地数据
       const newConversations = response.map((conv: any) => ({
         id: conv.user_id,
         name: conv.username,
@@ -95,22 +94,19 @@ const loadConversations = async () => {
         last_message: conv.last_message,
         unread: conv.unread_count || 0,
         time: conv.updated_at ? formatTime(conv.updated_at) : '刚刚',
-        updated_at: conv.updated_at,
-        raw_time: conv.updated_at  // 保存原始时间用于调试
+        updated_at: conv.updated_at
       }));
-      
+
       conversations.value = newConversations;
       console.log('Loaded conversations from API:', conversations.value.length, 'items');
-      
+
       // 保存到本地缓存（按用户隔离）
       localStorage.setItem(cacheKey, JSON.stringify(newConversations));
-    } else {
-      console.log('No conversations found or invalid response, keeping cached data');
     }
   } catch (err: any) {
+    // 加载失败时保留缓存的数据可供查看，但要明确告诉用户列表可能不是最新的
     console.error('Failed to load conversations:', err.response?.data || err);
-    // 如果API请求失败，继续使用缓存的数据
-    console.log('Using cached conversations');
+    conversationsError.value = true;
   }
 };
 
@@ -715,6 +711,12 @@ onUnmounted(() => {
       </div>
 
       <div class="conversations-container">
+        <div v-if="conversationsError" class="load-error" role="alert">
+          <AlertCircle :size="18" />
+          <span>会话列表加载失败，下面的内容可能不是最新的</span>
+          <button class="retry-btn" @click="loadConversations">重试</button>
+        </div>
+
         <div 
           v-for="conv in conversations" 
           :key="conv.id"
@@ -740,7 +742,7 @@ onUnmounted(() => {
           <div v-if="conv.unread > 0" class="unread-badge">{{ conv.unread }}</div>
         </div>
 
-        <div v-if="conversations.length === 0 && !showSearch" class="empty-state">
+        <div v-if="conversations.length === 0 && !showSearch && !conversationsError" class="empty-state">
           <User :size="48" />
           <p>暂无消息</p>
           <button class="start-chat-btn" @click="showSearch = true">
@@ -1245,6 +1247,36 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   padding: 80px 20px;
+}
+
+.load-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 45, 85, 0.1);
+  color: #ff6b81;
+  font-size: 13px;
+}
+
+.load-error span {
+  flex: 1;
+}
+
+.retry-btn {
+  background: transparent;
+  border: 1px solid #ff2d55;
+  border-radius: 14px;
+  color: #ff2d55;
+  padding: 4px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.retry-btn:hover {
+  background: rgba(255, 45, 85, 0.15);
 }
 
 .empty-state svg {

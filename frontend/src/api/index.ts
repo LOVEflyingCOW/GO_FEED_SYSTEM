@@ -1,10 +1,55 @@
 import axios from 'axios'
+import type { AxiosError, InternalAxiosRequestConfig } from 'axios'
 import type { LoginResponse, FeedResponse, Comment, LikeResponse, Profile, Message, Video, VideoMessage, Product, ProductListResponse, Order, Game, GameListResponse, UploadGameResult, LeaderboardEntry, SubmitScoreResponse, Report, ReportListResponse, ModerationRecordListResponse, ModerationStats } from '@/types'
 
 const api = axios.create({
   baseURL: '/api/v1',
   timeout: 10000
 })
+
+// 登录状态在本地存储里的键
+const SESSION_KEYS = ['token', 'refresh_token', 'account_id', 'username', 'role']
+
+// 这些接口本身就是用来获取登录态的，收到 401 时不能再去刷新 token
+const AUTH_FREE_PATHS = ['/account/login', '/account/register', '/account/refresh']
+
+// 带标记的请求配置：_retried 表示这次请求已经是刷新 token 之后重试过的
+type RetriableConfig = InternalAxiosRequestConfig & { _retried?: boolean }
+
+// 同一时刻只发起一次刷新；期间的多个 401 都等这一次刷新完成
+let refreshInFlight: Promise<string | null> | null = null
+
+function isAuthFree(url?: string) {
+  return !!url && AUTH_FREE_PATHS.some((path) => url.includes(path))
+}
+
+// 清空本地登录状态
+export function clearSession() {
+  SESSION_KEYS.forEach((key) => localStorage.removeItem(key))
+}
+
+// 用 refresh token 换一对新 token 并写回本地存储。
+// 没有 refresh token、或者刷新失败（refresh token 过期、已被撤销）时返回 null。
+export async function refreshAccessToken(): Promise<string | null> {
+  const current = localStorage.getItem('refresh_token')
+  if (!current) return null
+
+  if (!refreshInFlight) {
+    // 用 axios 直接请求，不经过 api 实例的拦截器，避免 401 时递归刷新
+    refreshInFlight = axios
+      .post<LoginResponse>('/api/v1/account/refresh', { refresh_token: current }, { timeout: 10000 })
+      .then(({ data }) => {
+        localStorage.setItem('token', data.token)
+        localStorage.setItem('refresh_token', data.refresh_token)
+        return data.token as string | null
+      })
+      .catch((): string | null => null)
+      .finally(() => {
+        refreshInFlight = null
+      })
+  }
+  return refreshInFlight
+}
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token')
@@ -16,11 +61,27 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (response) => response.data,
-  (error) => {
-    if (error.response?.status === 401) {
-      localStorage.removeItem('token')
-      localStorage.removeItem('account_id')
-      window.location.href = '/login'
+  async (error: AxiosError) => {
+    const config = error.config as RetriableConfig | undefined
+    const status = error.response?.status
+
+    // 访问 token 只有 15 分钟有效。过期后先用 refresh token 换一对新的，再重试一次原请求；
+    // 刷新也失败（refresh token 过期或已被撤销）才退出登录。
+    if (status === 401 && config && !config._retried && !isAuthFree(config.url)) {
+      config._retried = true
+      const token = await refreshAccessToken()
+      if (token) {
+        config.headers.Authorization = `Bearer ${token}`
+        return api.request(config)
+      }
+    }
+
+    if (status === 401) {
+      clearSession()
+      // 登录页自己展示登录接口的报错，不需要再跳转
+      if (!isAuthFree(config?.url) && window.location.pathname !== '/login') {
+        window.location.href = '/login'
+      }
     }
     return Promise.reject(error)
   }

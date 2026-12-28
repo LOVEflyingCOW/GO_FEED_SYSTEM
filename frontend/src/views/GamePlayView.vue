@@ -5,6 +5,7 @@ import { useUserStore } from '@/stores/user'
 import { gameAPI } from '@/api'
 import type { Game, LeaderboardEntry } from '@/types'
 import { ArrowLeft, Trophy, RotateCcw, Play, RefreshCw } from 'lucide-vue-next'
+import { isTypingTarget } from '@/utils/dom'
 
 const route = useRoute()
 const router = useRouter()
@@ -208,6 +209,8 @@ const submitScore = async () => {
 
 const handleKeydown = (e: KeyboardEvent) => {
   if (!isBuiltin.value) return
+  // 焦点在输入框里时，方向键和字母键是用来打字的，不能当成游戏操作
+  if (isTypingTarget(e.target)) return
   const k = e.key
   let nd: Point | null = null
   if (k === 'ArrowUp' || k === 'w' || k === 'W') nd = { x: 0, y: -1 }
