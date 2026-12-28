@@ -1,0 +1,36 @@
+name: ai-eval
+
+on:
+  pull_request:
+    paths:
+      - "internal/airank/**"
+      - "internal/aichat/**"
+      - "internal/videoai/**"
+      - "internal/ai/**"
+      - "configs/**"
+      - ".github/workflows/ai-eval.yml"
+  push:
+    branches: [main, master]
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: true
+
+      - name: Build
+        run: go build ./...
+
+      # 发布门禁：评测集完整性、HitRate/MRR 不下降、降级率为 0、P95 延迟预算
+      - name: Eval gate
+        run: go test ./internal/airank -run 'TestEval|TestEvaluate' -v -count=1
+
+      - name: AI packages regression
+        run: go test ./internal/aichat ./internal/ai/... ./internal/videoai/... -count=1

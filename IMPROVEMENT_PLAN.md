@@ -1,0 +1,171 @@
+# Feedsystem 修复与迭代清单（目标 8.5 分）
+
+> 目标：从 38 分提高到 85 分以上（按 87 分规划）。六个维度：功能正确性 25、安全 20、代码质量与架构 15、测试 10、工程化与可复现 15、前端 15。新增功能不计分。
+> 基线：commit `bf1c40c`，2026-12-24 实测（构建、单元测试、约 100 次接口探测、浏览器冒烟）。
+> 状态：`[ ]` 未开始，`[x]` 验收通过。每项带来源和验收标准，验收通过才勾选。来源：实测 = 已复现；代码 = 读代码得出，未运行验证；缺口 = 目前没有。
+> 编号：FN 功能、SF 安全、CD 代码质量、TS 测试、EN 工程化、FE 前端。`TODO.md` 已占用 A–F 的单字母编号，两边不要混用。定位线索给的是 `bf1c40c` 的文件和函数名，行号以主目录实际代码为准。
+
+---
+
+## 0. 开工前
+
+- [ ] **定修改目录。** 会话工作树停在 `bf1c40c`，主目录有 67 个文件、约 7100 行未提交改动，两边代码已经不同。先定在哪边改。
+- [ ] **先提交再改。** 完成 EN1，否则新改动会和这批未提交的改动混在一起。
+
+## 目标分数
+
+| 维度 | 权重 | 现在 | 目标 | 拿分的关键 |
+|---|---|---|---|---|
+| 功能正确性 | 25 | 12 | 23 | 消灭所有已复现的缺陷，计数一致 |
+| 安全 | 20 | 5 | 18 | 密钥、上传、鉴权、限流四块补齐 |
+| 代码质量与架构 | 15 | 8 | 13 | 事务、统一校验与错误、消除 N+1 |
+| 测试 | 10 | 2 | 9 | 测试不依赖手工环境，`-race` 通过，有 CI 门禁 |
+| 工程化与可复现 | 15 | 3 | 13 | 干净 clone 一条命令跑起来 |
+| 前端 | 15 | 8 | 11 | 登录态、会话列表、输入冲突、去 `any` |
+| **合计** | 100 | **38** | **87** | |
+
+## 未提交版本现状（2026-12-24 只读核对）
+
+已经做到，提交后直接计入：
+
+- README、`docker-compose.yml`（MySQL、Redis、RabbitMQ、Elasticsearch 四个依赖）、`.env.example`。
+- Feed 缓存重做：加了 TTL，key 含用户、游标、limit。
+- 点赞和关注的唯一索引，视频、消息等高频索引。
+- 头像和视频上传的扩展名白名单与大小上限。
+- MQ 已接入点赞、评论、播放的业务代码，并有 `PopularityWorker`。
+- JWT 密钥移出代码，`.env` 已删除。
+- 内部错误不再透传原始报错，改为记日志并返回通用信息。
+- service 依赖接口化，带 testify 和 sqlite 的单测（47 个文件、350 个用例）。
+
+仍然缺少（已核对）：
+
+- 会话列表 SQL 仍报 1055；refresh 轮换；`/video/:id` 参数名；前端无人调用 refresh，拦截器仍是 401 即登出。
+- 登录、注册、刷新没有限流；gin 仍是 debug 模式。
+- 没有健康检查、优雅关停、全局 CORS、安全响应头、请求体大小限制、内容嗅探、LIKE 转义、结构化日志。
+- 没有 Dockerfile、Makefile、golangci 配置、前端 lint 和测试配置；CI 只有 `ai-eval.yml`。
+- `frontend/package-lock.json` 生成了，但仍在 `.gitignore` 里。
+- `binding` 校验 1 处，事务 3 处。
+
+说明：
+
+- 其余条目没有逐项核对，动手前先对照自查。
+- `TODO.md` 里勾选为完成的条目没有按本清单的验收标准复验。其中 A1（配置加载返回零值）在 go1.26.1 上实测不成立。
+
+## 进度
+
+| 顺序 | 内容 | 条目 | 预估 | 状态 | 复评分 |
+|---|---|---|---|---|---|
+| 1 | 提交推送、轮换密钥、仓库瘦身 | EN1、EN2、SF1 | 半天到 1 天 | 未开始 | — |
+| 2 | 修已确认的故障和漏洞 | FN1–FN9、SF2–SF5、SF7、SF8、FE1–FE3 | 3–5 天 | 未开始 | — |
+| 3 | 数据层与代码地基 | FN10–FN16、CD1–CD7、EN5、EN6 | 1–2 周 | 未开始 | — |
+| 4 | 测试与 CI | TS1–TS7、CD12、EN3、EN4、EN7 | 1 周 | 未开始 | — |
+| 5 | 可观测性与前端收尾 | CD8–CD11、EN8、FE4–FE10 | 3–5 天 | 未开始 | — |
+
+预估是单人、对代码熟悉的粗略估计。做完后的累计分参考：1 约 45；2 约 62；3 约 73；4 约 82；5 约 87。顺序 2 里的大部分问题，未提交版本已经有可复用的基础设施（接口、限流中间件、索引）。
+
+---
+
+## 一、功能正确性（25 → 23）
+
+- [ ] **FN1 重写会话列表查询**（实测）— 定位：`internal/message/repo.go` 的 `GetConversations`。验收：有会话的用户 `GET /message/conversations` 返回 200，按最近消息排序，未读数正确；在 MySQL 8 默认 `sql_mode` 下通过。
+- [ ] **FN2 修 refresh token 轮换**（实测）— 定位：`internal/account/service.go` 的 `Refresh`。刷新时登记新 token、删除旧 token。验收：连续刷新 5 次都返回 200；用过的 refresh token 再用返回 401。
+- [ ] **FN3 最新 Feed 的缓存与分页**（实测）— 定位：`internal/feed/service.go` 的 `getLatestFeed`、`internal/video/repo.go` 的 `FindLatest`。缓存加 TTL 和失效，key 含 limit 与游标，查询真正使用游标。验收：上传后立刻出现在最新流；翻页不重不漏；`limit=1` 只返回 1 条；`has_more` 与实际一致。
+- [ ] **FN4 点赞和关注状态不进共享缓存**（实测）— 定位：`internal/feed/service.go` 的 `buildFeedItems`。验收：A 点赞后，B 和匿名用户看到的仍是未点赞。
+- [ ] **FN5 修 `/video/:id` 的参数名**（实测）— 定位：`internal/video/handler.go` 的 `GetVideo`、`DeleteVideo`，路由是 `:id`，代码读的是 `video_id`。验收：详情返回 200；作者删除返回 200 且文件被删；非作者返回 403。
+- [ ] **FN6 点赞、关注改为原子写入**（实测）— 定位：`internal/like/service.go` 的 `LikeVideo`、`internal/social/service.go` 的 `Follow`。验收：50 个并发点赞后表里只有 1 行、计数为 1；关注同理。
+- [ ] **FN7 业务错误用 4xx，内部错误不外露**（实测）— 定位：`internal/apierror/errors.go` 的 `ClassifyHTTPStatus`，以及各 service 里的 `errors.New`。验收：密码太短 400、关注自己 400、重复关注 409、取关未关注 404；500 响应体不含 `Error` 或 SQL 字样。
+- [ ] **FN8 请求校验**（实测）— 定位：各 handler 的请求结构体，目前没有校验标签。规则：用户名 3–32 位、密码 8–72 位、评论不超过 500 字、标题不超过 100 字、私信不超过 1000 字。验收：空用户名、超长字段、纯空白内容都返回 400。
+- [ ] **FN9 删除时保持一致**（实测）— 定位：`internal/comment/service.go` 的 `DeleteComment`、`internal/video/service.go` 的 `DeleteVideo`。删视频连带清点赞、评论；删评论连带处理回复（现在会留下孤儿回复，且允许跨视频回复）。验收：计数不为负，没有指向已删除内容的记录。
+- [ ] **FN10 统一计数口径**（实测、代码）— 定位：`internal/video/service.go` 的 `GetVideo`（每次访问加 1）、`frontend/src/views/FeedView.vue` 的 `handleVideoPlay`（每次滑回来都上报）、`internal/social/service.go` 的 `GetProfile`（作品数和获赞数恒为 0）。验收：同一会话把同一视频滑回 3 次，播放数最多加 1；主页返回真实作品数和获赞数；点赞数、评论数与关联表行数一致。
+- [ ] **FN11 搜索修正**（实测）— 定位：`internal/account/repo.go` 的 `SearchByUsername`、`internal/video/repo.go` 的 `Search`（LIKE 通配符未转义）、`internal/search/repo.go` 的 `RecordSearch`（历史有重复）。验收：`keyword=%` 不再返回全部用户；同一关键词只保留一条历史。
+- [ ] **FN12 登出、改密后旧 access token 立即失效**（实测）— 定位：`internal/auth/jwt.go`，目前是无状态 token，有效期 15 分钟。验收：登出后拿旧 token 请求返回 401。
+- [ ] **FN13 MQ 落地**（实测）— 定位：`internal/mq/*`、`internal/worker/*`、`cmd/main.go`。事件被消费、消费幂等、失败重试、popularity 有消费者。验收：重复投递不会重复累加计数；管理界面能看到消息被消费。
+- [ ] **FN14 评论通知只发给视频作者**（代码）— 定位：`internal/worker/commentworker.go`，现在是广播给所有人。验收：其他在线用户收不到别人视频的评论推送。
+- [ ] **FN15 补功能入口**（代码）— 删除视频、修改密码、评论分页、粉丝与关注列表页。验收：每个入口在页面上能完成操作。
+- [ ] **FN16 上传失败回滚**（实测）— 定位：`internal/video/upload.go` 的 `UploadVideo`。验收：任何失败的上传都不在 `uploads/` 留下文件。
+
+## 二、安全（20 → 18）
+
+- [ ] **SF1 密钥管理**（实测）— 定位：`configs/config.yaml`、`.env`、`internal/auth/jwt.go` 的 `SetJWTSecret`。密钥全部走环境变量，缺失时拒绝启动；轮换 JWT 密钥和 MySQL、Redis、RabbitMQ 密码；清掉 git 历史里的旧值，或确认仓库私有。验收：仓库里搜不到密钥值；不设 `JWT_SECRET` 时启动失败。
+- [ ] **SF2 上传校验**（实测）— 定位：`internal/account/service.go` 的 `UploadAvatar`、`internal/video/upload.go` 的 `saveFile`。服务端决定扩展名，校验真实内容（图片解码或 `http.DetectContentType`，视频用 ffprobe），限制大小（头像 5MB、视频 200MB）。验收：上传 `.html`、改名的 `.exe`、超限文件都返回 400，且不留文件。
+- [ ] **SF3 静态文件加固**（实测）— 定位：`cmd/main.go` 的 `/uploads` 静态服务。加 `X-Content-Type-Options: nosniff`，不按 HTML 提供，最好独立域名或对象存储。验收：响应头齐全；`uploads` 下没有可执行的同源脚本。
+- [ ] **SF4 修改密码按登录账号**（实测）— 定位：`internal/account/handler.go` 的 `ChangePassword`，现在按请求体里的用户名。验收：用 A 的 token 提交 B 的用户名，改不到 B。
+- [ ] **SF5 登录防爆破**（实测）— 定位：`internal/account/handler.go` 的 `Login`。现在用户名不存在返回 404、密码错误返回 400，且没有限流。按账号和 IP 限流，统一失败响应。验收：同一账号 10 次错误密码后返回 429；用户名不存在和密码错误返回同一个 401。
+- [ ] **SF6 refresh token 复用检测**（代码）— 定位：`internal/account/service.go` 的 `Login`、`Refresh`。旧 token 被重放时撤销整条登录链。验收：重放旧 token 后，之后签发的 token 也失效。
+- [ ] **SF7 CORS**（实测）— 定位：`internal/middleware/cors.go`、`internal/router/router.go`。注册为全局中间件修好预检（`OPTIONS` 现在返回 404），域名白名单，去掉 `*` 与 credentials 并存。验收：`OPTIONS` 返回 204 并带正确的 `Access-Control-Allow-*`。
+- [ ] **SF8 release 模式与安全响应头**（实测、代码）— 定位：`cmd/main.go`，没有 `gin.SetMode`。补 CSP、`X-Frame-Options`，HSTS 在部署层。验收：日志里不再出现 GIN-debug 路由打印；响应头齐全。
+- [ ] **SF9 全接口限流**（实测）— 定位：`internal/middleware/ratelimit.go`，写了但没有挂载。登录、注册、刷新、发消息、上传都要挂。验收：超过阈值返回 429。
+- [ ] **SF10 日志脱敏**（缺口）— 验收：日志里搜不到任何 token。
+- [ ] **SF11 依赖扫描**（缺口）— 验收：`govulncheck ./...` 和 `npm audit` 零高危。
+- [ ] **SF12 最小权限**（缺口）— 数据库账号只对本库有权限，容器非 root。验收：用应用账号建库、删库都会失败。
+
+## 三、代码质量与架构（15 → 13）
+
+- [ ] **CD1 写操作放进事务**（实测）— 点赞、评论、关注、上传记录、删除。验收：任一步失败时整组回滚，计数与明细一致。
+- [ ] **CD2 请求绑定与校验**（实测）— DTO 用 `binding` tag，handler 不再手写 `ParseUint`。验收：所有写接口都有校验标签。
+- [ ] **CD3 统一错误模型**（实测）— 错误码加文案，一处映射 HTTP 状态。验收：handler 里没有 `errors.New("中文提示")`。
+- [ ] **CD4 删死代码、合并重复**（代码）— 两套 `Follow` 模型、`account/follow.go`、未用的 Request 结构体、未挂载的限流实现、`feed/timeline.go` 的读取方法。验收：`staticcheck -checks U1000` 零输出。
+- [ ] **CD5 配置集中**（代码）— 定位：`internal/account/service.go` 的 `UploadAvatar` 写死了 `http://localhost:8081` 和 `./uploads`。统一走配置，启动时校验必填项。验收：改 `storage.base_url` 后头像和视频地址跟着变。
+- [ ] **CD6 并发安全**（代码）— SSE Hub 的发送与关闭加保护；缓存写入不再用会被取消的 context（`internal/feed/service.go` 的 `go fs.cache.Set`）。验收：`go test -race ./...` 通过。
+- [ ] **CD7 消除 N+1**（代码）— `internal/social/service.go` 的 `GetFollowers`、`GetFollowing`；`internal/message/service.go` 的 `GetMessages`、`GetConversations`；Feed 的点赞状态。验收：一次 20 条的 Feed 请求，SQL 不超过 5 条。
+- [ ] **CD8 结构化日志**（缺口）— `slog` 替换全部 `log.Printf`，带 request id。验收：每条日志是 JSON，含路径、状态码、耗时。
+- [ ] **CD9 指标**（缺口）— Prometheus 暴露 QPS、延迟、错误率、队列积压。验收：`/metrics` 可抓取。
+- [ ] **CD10 优雅关停**（缺口）— `cmd/main.go` 现在是 `r.Run`。先停消费，再关 HTTP，等待在途请求。验收：`docker stop` 后在途请求正常完成。
+- [ ] **CD11 游标分页**（实测）— 最新流和关注流用 `(created_at, id)`。验收：翻页期间有新视频插入也不重不漏。
+- [ ] **CD12 lint 零告警**（缺口）— `gofmt`、`golangci-lint`。验收：lint 失败会阻止合并。
+
+## 四、测试（10 → 9）
+
+- [ ] **TS1 测试不依赖手工环境**（实测）— 现在测试和应用共用队列名，应用运行时 `go test` 有 4 例失败，测试消息还会被真实 worker 执行。集成测试用独立 schema，队列名带随机后缀。验收：应用运行时执行 `go test ./...` 也全过。
+- [ ] **TS2 去掉 skip 即通过**（代码）— 没有 RabbitMQ 时用例直接跳过（未提交版本有 22 处 `t.Skip`）。验收：默认测试输出里没有 SKIP。
+- [ ] **TS3 service 层单测**（缺口）— 覆盖核心规则和错误分支。验收：业务包覆盖率不低于 70%，account、like、comment 不低于 85%。
+- [ ] **TS4 路由测试**（缺口）— httptest 覆盖每个端点的状态码矩阵。验收：每个端点覆盖适用的 200、400、401、403、404。
+- [ ] **TS5 端到端冒烟脚本化**（缺口）— 注册、登录、上传、Feed、点赞、评论、关注、私信、SSE。验收：一条命令跑完，失败时指出是哪一步。
+- [ ] **TS6 CI 门禁**（缺口）— lint、`go test -race`、`govulncheck`、前端类型检查和构建。验收：PR 不全绿不能合并。
+- [ ] **TS7 前端测试**（缺口）— Vitest 测 store 和拦截器，Playwright 测登录和评论。验收：刷新 token 和评论含空格两条用例通过。
+
+## 五、工程化与可复现（15 → 13）
+
+- [ ] **EN1 提交并推送现有工作**（实测）— README、compose、`.env.example`、`.github`、新页面和测试都还没进 git。验收：`git status` 干净，远端与本地一致。
+- [ ] **EN2 仓库瘦身**（实测）— 移除两个 exe（约 95MB）、`uploads/`、`coverage`、测试视频分片、`cmd.exe`；把 `frontend/package-lock.json` 移出 `.gitignore` 并提交。验收：仓库小于 5MB；`npm ci` 能成功。
+- [ ] **EN3 compose 补全应用服务**（缺口）— 已提交版本没有 compose，未提交版本的 compose 只有四个依赖服务。加 backend、worker、frontend、nginx 和健康检查。验收：`docker compose up -d` 后打开浏览器就能用。
+- [ ] **EN4 Dockerfile**（缺口）— 多阶段构建，含 ffmpeg，非 root。验收：构建可复现，启动即连上依赖。
+- [ ] **EN5 数据库迁移**（代码）— 用 golang-migrate 或 goose，启动时不再 AutoMigrate（`internal/db/db.go`）。验收：全新库和已有库都能升到最新版本。
+- [ ] **EN6 健康检查**（缺口）— `/healthz` 和 `/readyz`。验收：依赖断开时 `/readyz` 返回 503。
+- [ ] **EN7 README 写全**（缺口）— 架构图、启动步骤、端口、环境变量表、测试与部署方式。验收：按 README 在干净机器上一次跑通。
+- [ ] **EN8 依赖更新**（实测）— `lucide-vue-next@0.294` 已废弃，Vite 5 已是旧主版本。验收：`npm outdated` 没有已废弃包。
+
+## 六、前端（15 → 11）
+
+- [ ] **FE1 401 处理**（代码、实测）— 定位：`frontend/src/api/index.ts` 的响应拦截器、`frontend/src/stores/user.ts` 的 `refresh`。先用 refresh token 换新 token 并重试原请求，并发请求只刷新一次，失败才登出；修掉 `res.data` 的取值错误（拦截器已经解包）。验收：登录 20 分钟后继续操作不掉线。
+- [ ] **FE2 会话列表的错误态**（实测）— 定位：`frontend/src/views/MessageView.vue` 的 `loadConversations`。接口失败时显示错误和重试，不是静默“暂无消息”。验收：接口失败时页面有明确提示。
+- [ ] **FE3 全局快捷键不拦输入框**（实测）— 定位：`frontend/src/views/FeedView.vue` 的 `handleKeydown`。事件目标是 input 或 textarea 时直接返回。验收：评论框能输入空格，方向键不切换视频。
+- [ ] **FE4 错误提示替换 `alert`**（代码）— `bf1c40c` 里有 5 处。用 toast 或行内提示。验收：页面里没有原生弹窗。
+- [ ] **FE5 类型补齐**（代码）— 去掉 `any`（未提交版本里有 12 个文件用到），与后端响应对齐。验收：`vue-tsc` 严格模式通过。
+- [ ] **FE6 批量接口**（代码）— `FeedView.vue` 的 `updateFollowStatus` 按作者逐个请求资料。验收：进入 Feed 的请求数不随作者数线性增长。
+- [ ] **FE7 SSE 重连**（实测、代码）— 定位：`MessageView.vue` 的 `initSSE`。指数退避重连；离开页面中止连接时不打错误日志（现在是 `AbortError: BodyStreamBuffer was aborted`）。验收：断网恢复后实时消息自动恢复。
+- [ ] **FE8 视频按需加载**（待验证）— 只预加载当前和下一条。验收：打开 Feed 时只请求 1–2 个视频文件。
+- [ ] **FE9 路由与杂项**（代码）— 守卫改用 `meta.requiresAuth`，`isLoggedIn` 改成 computed，补上 `public/vite.svg`。验收：没有硬编码的路径数组。
+- [ ] **FE10 前端工程化**（缺口）— ESLint、Prettier、Vitest，CI 里跑。验收：`npm run lint` 和 `npm test` 通过。
+
+---
+
+## 复评方法
+
+每完成一个顺序，按同样的方法复评，并更新上面的进度表：
+
+1. 构建：`go build ./... && go vet ./...`；`npm ci && npm run build`。
+2. 测试：`go test -race ./...`，在应用运行时再跑一遍。
+3. 接口探测：用一次性容器起 MySQL 8、Redis、RabbitMQ（不要启动存有真实数据的 `feedsystem-*` 容器），跑 TS5 的冒烟脚本和各条目的验收用例。
+4. 浏览器冒烟：注册、登录、点赞、关注、评论（含空格）、私信、个人页。
+5. 按六个维度重新打分。
+
+## 到 8.5 之后的架构方向
+
+不计入上面的分数，和项目已经在走的方向一致：
+
+- **Outbox 模式**：数据库写入和消息发布放进同一事务，由后台中继投递，避免“库写成功但消息丢了”。
+- **视频转码流水线**：上传后入队，worker 生成 HLS 多码率，文件放对象存储并走 CDN。
+- **搜索**：从 LIKE 迁到 Elasticsearch（compose 里已有）或 MySQL 全文索引，配合已引入的拼音库。
+- **多实例部署**：SSE Hub 改为 Redis Pub/Sub 扇出，限流用 Redis，进程内缓存只做短 TTL 的第一层。
+- **链路追踪**：OpenTelemetry 贯穿 HTTP、MQ、数据库。
