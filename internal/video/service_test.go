@@ -109,7 +109,7 @@ func (m *mockVideoRepo) IncreaseLikeCount(ctx context.Context, videoID uint) err
 func (m *mockVideoRepo) DecreaseLikeCount(ctx context.Context, videoID uint) error    { return nil }
 func (m *mockVideoRepo) IncreaseCommentCount(ctx context.Context, videoID uint) error { return nil }
 func (m *mockVideoRepo) DecreaseCommentCount(ctx context.Context, videoID uint) error { return nil }
-func (m *mockVideoRepo) FindLatest(ctx context.Context, limit int) ([]*Video, error)  { return nil, nil }
+func (m *mockVideoRepo) FindLatest(ctx context.Context, limit, offset int) ([]*Video, error)  { return nil, nil }
 func (m *mockVideoRepo) FindByAccountIDs(ctx context.Context, accountIDs []uint, limit, offset int) ([]*Video, error) {
 	return nil, nil
 }

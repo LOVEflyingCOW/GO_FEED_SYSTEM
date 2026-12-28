@@ -37,6 +37,10 @@ func (h *VideoHandler) UploadVideo(c *gin.Context) {
 
 	videoFile, err := c.FormFile("video")
 	if err != nil {
+		if middleware.IsBodyTooLarge(err) {
+			apierror.AbortWithError(c, apierror.ErrFileTooLarge)
+			return
+		}
 		apierror.AbortWithError(c, apierror.ErrVideoFileRequired)
 		return
 	}
@@ -63,7 +67,8 @@ func (h *VideoHandler) UpdateVisibility(c *gin.Context) {
 		apierror.AbortWithError(c, err)
 		return
 	}
-	videoID, err := strconv.ParseUint(c.Param("video_id"), 10, 64)
+	// 路由声明的是 /:id，这里必须读同名的参数，否则恒返回 400
+	videoID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		apierror.AbortWithError(c, apierror.ErrInvalidID)
 		return
@@ -83,7 +88,7 @@ func (h *VideoHandler) UpdateVisibility(c *gin.Context) {
 
 // GetVideo 获取视频详情
 func (h *VideoHandler) GetVideo(c *gin.Context) {
-	videoIDStr := c.Param("video_id")
+	videoIDStr := c.Param("id")
 	videoID, err := strconv.ParseUint(videoIDStr, 10, 64)
 	if err != nil {
 		apierror.AbortWithError(c, apierror.ErrInvalidID)
@@ -157,7 +162,7 @@ func (h *VideoHandler) DeleteVideo(c *gin.Context) {
 		return
 	}
 
-	videoIDStr := c.Param("video_id")
+	videoIDStr := c.Param("id")
 	videoID, err := strconv.ParseUint(videoIDStr, 10, 64)
 	if err != nil {
 		apierror.AbortWithError(c, apierror.ErrInvalidID)

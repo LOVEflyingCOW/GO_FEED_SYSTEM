@@ -62,13 +62,13 @@ func (ss *SocialService) acquireFollowLock(ctx context.Context, accountID, targe
 
 func (ss *SocialService) Follow(ctx context.Context, accountID, targetID uint) (*FollowResponse, error) {
 	if accountID == targetID {
-		return nil, errors.New("cannot follow yourself")
+		return nil, apierror.ErrCannotFollowSelf
 	}
 
 	_, err := ss.accountRepository.FindByID(ctx, targetID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.New("target account not found")
+			return nil, apierror.ErrTargetAccountNotFound
 		}
 		return nil, err
 	}
@@ -116,7 +116,7 @@ func (ss *SocialService) Unfollow(ctx context.Context, accountID, targetID uint)
 
 	if err := ss.socialRepository.Unfollow(ctx, accountID, targetID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.New("not following this account")
+			return nil, apierror.ErrNotFollowing
 		}
 		return nil, err
 	}

@@ -89,7 +89,7 @@ func newBenchmarkVideoRepo(numVideos int) *benchmarkVideoRepo {
 	return r
 }
 
-func (r *benchmarkVideoRepo) FindLatest(ctx context.Context, limit int) ([]*video.Video, error) {
+func (r *benchmarkVideoRepo) FindLatest(ctx context.Context, limit, offset int) ([]*video.Video, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	n := min(limit, len(r.videos))
@@ -123,10 +123,10 @@ func (r *benchmarkVideoRepo) FindByAccountIDs(ctx context.Context, accountIDs []
 }
 
 func (r *benchmarkVideoRepo) FindByTag(ctx context.Context, tag string, limit, offset int) ([]*video.Video, error) {
-	return r.FindLatest(ctx, limit)
+	return r.FindLatest(ctx, limit, offset)
 }
 func (r *benchmarkVideoRepo) Search(ctx context.Context, keyword string, limit, offset int) ([]*video.Video, error) {
-	return r.FindLatest(ctx, limit)
+	return r.FindLatest(ctx, limit, offset)
 }
 func (r *benchmarkVideoRepo) FindByIDs(ctx context.Context, ids []uint) ([]*video.Video, error) {
 	r.mu.RLock()
@@ -228,7 +228,7 @@ type benchmarkLikeRepo struct{}
 
 func newBenchmarkLikeRepo() *benchmarkLikeRepo { return &benchmarkLikeRepo{} }
 
-func (r *benchmarkLikeRepo) CreateLike(ctx context.Context, l *like.Like) error { return nil }
+func (r *benchmarkLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, error) { return true, nil }
 func (r *benchmarkLikeRepo) DeleteLike(ctx context.Context, accountID, videoID uint) error {
 	return nil
 }
@@ -450,7 +450,7 @@ func main() {
 		sRepo := newBenchmarkSocialRepo()
 
 		svc := feed.NewFeedService(vRepo, aRepo, lRepo, sRepo, nil, "http://test.com")
-		videos, _ := vRepo.FindLatest(ctx, limit)
+		videos, _ := vRepo.FindLatest(ctx, limit, 0)
 
 		n := 1000
 

@@ -3,6 +3,8 @@ package video
 import (
 	"context"
 
+	"feedsystem_video_go/internal/message"
+
 	"gorm.io/gorm"
 )
 
@@ -18,7 +20,7 @@ type VideoRepo interface {
 	DecreaseLikeCount(ctx context.Context, videoID uint) error
 	IncreaseCommentCount(ctx context.Context, videoID uint) error
 	DecreaseCommentCount(ctx context.Context, videoID uint) error
-	FindLatest(ctx context.Context, limit int) ([]*Video, error)
+	FindLatest(ctx context.Context, limit, offset int) ([]*Video, error)
 	FindByAccountIDs(ctx context.Context, accountIDs []uint, limit, offset int) ([]*Video, error)
 	FindByTag(ctx context.Context, tag string, limit, offset int) ([]*Video, error)
 	Search(ctx context.Context, keyword string, limit, offset int) ([]*Video, error)
@@ -70,15 +72,28 @@ func (vr *VideoRepository) FindByAccountID(ctx context.Context, accountID uint, 
 	return videos, total, nil
 }
 
+// DeleteVideo 删除视频及其关联数据：点赞、评论，以及 @提及这条视频下评论时产生的视频消息。
+// 这些删除在同一个事务里完成，不会出现视频没了、点赞还在的中间状态。
 func (vr *VideoRepository) DeleteVideo(ctx context.Context, id uint) error {
-	result := vr.db.WithContext(ctx).Delete(&Video{}, id)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
+	return vr.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Delete(&Video{}, id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if err := tx.Exec("DELETE FROM likes WHERE video_id = ?", id).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec("DELETE FROM comments WHERE video_id = ?", id).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec("DELETE FROM messages WHERE video_id = ? AND type = ?", id, message.MessageTypeVideoMention).Error; err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func (vr *VideoRepository) UpdateVideo(ctx context.Context, id uint, updates map[string]interface{}) error {
@@ -105,11 +120,17 @@ func (vr *VideoRepository) DecreaseCommentCount(ctx context.Context, videoID uin
 	return vr.db.WithContext(ctx).Model(&Video{}).Where("id = ?", videoID).UpdateColumn("comment_count", gorm.Expr("comment_count - ?", 1)).Error
 }
 
-func (vr *VideoRepository) FindLatest(ctx context.Context, limit int) ([]*Video, error) {
+// FindLatest 按发布时间倒序取公开视频。offset 是已经翻过的条数，供“最新”流翻页使用；
+// created_at 相同的视频按 id 倒序，保证翻页顺序稳定。
+func (vr *VideoRepository) FindLatest(ctx context.Context, limit, offset int) ([]*Video, error) {
+	if offset < 0 {
+		offset = 0
+	}
 	var videos []*Video
 	err := vr.db.WithContext(ctx).
 		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
+		Offset(offset).
 		Limit(limit).
 		Find(&videos).Error
 	return videos, err

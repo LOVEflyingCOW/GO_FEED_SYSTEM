@@ -11,7 +11,7 @@ type CommentRepo interface {
 	CreateComment(ctx context.Context, comment *Comment) error
 	FindByID(ctx context.Context, id uint) (*Comment, error)
 	FindByVideoID(ctx context.Context, videoID uint, page, limit int) ([]*Comment, int64, error)
-	DeleteComment(ctx context.Context, id uint) error
+	DeleteComment(ctx context.Context, id uint) (int, error)
 	CountByVideoID(ctx context.Context, videoID uint) (int64, error)
 	FindByAccountID(ctx context.Context, accountID uint, page, limit int) ([]*Comment, int64, error)
 	FindByIDs(ctx context.Context, ids []uint) ([]*Comment, error)
@@ -68,17 +68,32 @@ func (cr *CommentRepository) FindByVideoID(ctx context.Context, videoID uint, pa
 	return comments, total, nil
 }
 
-// DeleteComment 删除评论记录
-// 如果记录不存在，返回gorm.ErrRecordNotFound
-func (cr *CommentRepository) DeleteComment(ctx context.Context, id uint) error {
-	result := cr.db.WithContext(ctx).Delete(&Comment{}, id)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
+// DeleteComment 删除评论及其全部回复（沿 reply_to 逐层向下），在同一个事务里完成，
+// 不会留下指向已删除评论的孤儿回复。返回实际删除的条数，调用方据此递减视频的评论数。
+// 记录不存在时返回 gorm.ErrRecordNotFound。
+func (cr *CommentRepository) DeleteComment(ctx context.Context, id uint) (int, error) {
+	deleted := 0
+	err := cr.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		level := []uint{id}
+		for len(level) > 0 {
+			// 先记下下一层要删的回复，再删当前层
+			var next []uint
+			if err := tx.Model(&Comment{}).Where("reply_to IN ?", level).Pluck("id", &next).Error; err != nil {
+				return err
+			}
+			result := tx.Where("id IN ?", level).Delete(&Comment{})
+			if result.Error != nil {
+				return result.Error
+			}
+			if deleted == 0 && result.RowsAffected == 0 {
+				return gorm.ErrRecordNotFound
+			}
+			deleted += int(result.RowsAffected)
+			level = next
+		}
+		return nil
+	})
+	return deleted, err
 }
 
 // CountByVideoID 统计指定视频的评论数量

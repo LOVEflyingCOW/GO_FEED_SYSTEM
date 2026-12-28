@@ -115,9 +115,19 @@ func (ls *LikeService) LikeVideo(ctx context.Context, accountID, videoID uint) (
 		VideoID:   videoID,
 	}
 
-	// 插入点赞记录
-	if err := ls.likeRepository.CreateLike(ctx, like); err != nil {
+	// 插入点赞记录。并发下同一用户的多个请求只有一个能插入成功，
+	// 计数只在真正插入时才加一，避免“先查后插”窗口里的重复请求把点赞数刷高。
+	inserted, err := ls.likeRepository.CreateLike(ctx, like)
+	if err != nil {
 		return nil, err
+	}
+	if !inserted {
+		likeCount, _ := ls.likeRepository.CountByVideoID(ctx, videoID)
+		return &LikeResponse{
+			VideoID:   videoID,
+			LikeCount: likeCount,
+			IsLiked:   true,
+		}, nil
 	}
 
 	// 视频数据库点赞数 +1

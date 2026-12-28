@@ -52,6 +52,15 @@ func parseTime(raw string) *time.Time {
 	return nil
 }
 
+// parseCursor 解析翻页游标：它表示已经翻过的条数，负数或非法输入都从 0 开始。
+func parseCursor(raw string) int64 {
+	cursor, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || cursor < 0 {
+		return 0
+	}
+	return cursor
+}
+
 type FeedHandler struct {
 	feedService *FeedService
 }
@@ -61,12 +70,11 @@ func NewFeedHandler(feedService *FeedService) *FeedHandler {
 }
 
 func (h *FeedHandler) GetFeed(c *gin.Context) {
-	cursorStr := c.DefaultQuery("cursor", "0")
+	cursor := parseCursor(c.DefaultQuery("cursor", "0"))
 	limitStr := c.DefaultQuery("limit", "20")
 	feedType := c.DefaultQuery("type", "latest")
 	tag := c.Query("tag")
 
-	cursor, _ := strconv.ParseInt(cursorStr, 10, 64)
 	limit, _ := strconv.Atoi(limitStr)
 
 	accountID, _ := middleware.GetAccountID(c)
@@ -114,10 +122,9 @@ func (h *FeedHandler) GetHotFeed(c *gin.Context) {
 }
 
 func (h *FeedHandler) GetFollowingFeed(c *gin.Context) {
-	cursorStr := c.DefaultQuery("cursor", "0")
+	cursor := parseCursor(c.DefaultQuery("cursor", "0"))
 	limitStr := c.DefaultQuery("limit", "20")
 
-	cursor, _ := strconv.ParseInt(cursorStr, 10, 64)
 	limit, _ := strconv.Atoi(limitStr)
 
 	accountID, err := middleware.GetAccountID(c)
@@ -149,10 +156,9 @@ func (h *FeedHandler) GetTagFeed(c *gin.Context) {
 		return
 	}
 
-	cursorStr := c.DefaultQuery("cursor", "0")
+	cursor := parseCursor(c.DefaultQuery("cursor", "0"))
 	limitStr := c.DefaultQuery("limit", "20")
 
-	cursor, _ := strconv.ParseInt(cursorStr, 10, 64)
 	limit, _ := strconv.Atoi(limitStr)
 
 	accountID, _ := middleware.GetAccountID(c)
@@ -181,10 +187,9 @@ func (h *FeedHandler) SearchFeed(c *gin.Context) {
 		return
 	}
 
-	cursorStr := c.DefaultQuery("cursor", "0")
+	cursor := parseCursor(c.DefaultQuery("cursor", "0"))
 	limitStr := c.DefaultQuery("limit", "20")
 
-	cursor, _ := strconv.ParseInt(cursorStr, 10, 64)
 	limit, _ := strconv.Atoi(limitStr)
 
 	accountID, _ := middleware.GetAccountID(c)

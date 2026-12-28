@@ -78,7 +78,7 @@ func (m *mockVideoRepo) DecreaseCommentCount(ctx context.Context, videoID uint) 
 	return nil
 }
 
-func (m *mockVideoRepo) FindLatest(ctx context.Context, limit int) ([]*video.Video, error) {
+func (m *mockVideoRepo) FindLatest(ctx context.Context, limit, offset int) ([]*video.Video, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var list []*video.Video
@@ -243,11 +243,15 @@ func likeKey(a, v uint) string {
 	return string(rune(a)) + "-" + string(rune(v))
 }
 
-func (m *mockLikeRepo) CreateLike(ctx context.Context, l *like.Like) error {
+func (m *mockLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// 与真实仓库一致：唯一索引冲突时不插入，返回 false
+	if m.likes[likeKey(l.AccountID, l.VideoID)] {
+		return false, nil
+	}
 	m.likes[likeKey(l.AccountID, l.VideoID)] = true
-	return nil
+	return true, nil
 }
 func (m *mockLikeRepo) DeleteLike(ctx context.Context, accountID, videoID uint) error { return nil }
 func (m *mockLikeRepo) FindLike(ctx context.Context, accountID, videoID uint) (*like.Like, error) {

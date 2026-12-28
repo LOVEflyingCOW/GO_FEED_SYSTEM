@@ -76,7 +76,7 @@ func PoolScore(qualityScore int, hotScore float64, createdAt, now time.Time) flo
 
 // VideoLister 是重建维度池所需的视频读取能力。
 type VideoLister interface {
-	FindLatest(ctx context.Context, limit int) ([]*video.Video, error)
+	FindLatest(ctx context.Context, limit, offset int) ([]*video.Video, error)
 }
 
 // MetaFinder 是重建维度池所需的 AI 元数据读取能力。
@@ -104,7 +104,7 @@ func (r *Rebuilder) Rebuild(ctx context.Context, limit int) (int, error) {
 		limit = 500
 	}
 
-	videos, err := r.videos.FindLatest(ctx, limit)
+	videos, err := r.videos.FindLatest(ctx, limit, 0)
 	if err != nil {
 		return 0, err
 	}

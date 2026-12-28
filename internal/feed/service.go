@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -60,6 +61,11 @@ type FeedService struct {
 
 	cacheWriteSem chan struct{}
 	flight        feedFlight
+
+	// 公开视频集合的版本号：内容变化时递增并进入缓存 key，旧缓存不再被读到。
+	latestGen    atomic.Int64
+	latestGenMu  sync.Mutex
+	latestSyncAt atomic.Int64 // 上次与 Redis 对齐版本号的时间（UnixNano）
 }
 
 func NewFeedService(videoRepo video.VideoRepo, accountRepo account.AccountRepo, likeRepo like.LikeRepo, socialRepo social.SocialRepo, cache CacheClient, baseURL string) *FeedService {
@@ -304,6 +310,53 @@ func (fs *FeedService) cacheKey(format string, args ...interface{}) string {
 	return fmt.Sprintf(format, args...)
 }
 
+const (
+	latestGenKey    = "feed:latest:gen" // 公开视频集合的版本号在 Redis 中的键
+	latestSyncEvery = 2 * time.Second   // 多实例部署时与 Redis 对齐版本号的最小间隔
+)
+
+// InvalidateLatest 在公开视频集合变化后调用：发布、上下线、删除。
+// 版本号进入 latest / tag / following 的缓存 key，旧缓存不再被读到，等 TTL 自然过期；
+// 版本号同时写入 Redis，其他实例会在 latestSyncEvery 内对齐。
+func (fs *FeedService) InvalidateLatest(ctx context.Context) {
+	gen := time.Now().UnixNano()
+	fs.latestGen.Store(gen)
+	fs.latestSyncAt.Store(gen)
+
+	if fs.cache != nil {
+		setCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		_ = fs.cache.Set(setCtx, fs.cache.Key(latestGenKey), strconv.FormatInt(gen, 10), 0)
+	}
+}
+
+// currentGen 返回当前应使用的版本号。本实例刚对齐过就直接用本地值；
+// 否则最多每 latestSyncEvery 与 Redis 对齐一次，让多实例部署也能及时看到彼此的变更。
+func (fs *FeedService) currentGen(ctx context.Context) int64 {
+	if fs.cache == nil || time.Since(time.Unix(0, fs.latestSyncAt.Load())) < latestSyncEvery {
+		return fs.latestGen.Load()
+	}
+
+	fs.latestGenMu.Lock()
+	defer fs.latestGenMu.Unlock()
+	now := time.Now()
+	if now.Sub(time.Unix(0, fs.latestSyncAt.Load())) < latestSyncEvery {
+		return fs.latestGen.Load() // 另一个协程刚刚对齐过
+	}
+	fs.latestSyncAt.Store(now.UnixNano())
+
+	getCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	raw, err := fs.cache.Get(getCtx, fs.cache.Key(latestGenKey))
+	if err != nil {
+		return fs.latestGen.Load()
+	}
+	if remote, err := strconv.ParseInt(raw, 10, 64); err == nil && remote > fs.latestGen.Load() {
+		fs.latestGen.Store(remote)
+	}
+	return fs.latestGen.Load()
+}
+
 // readFeedCache 先读 L1 本地缓存，未命中再读 L2 Redis，并将 Redis 结果回填到 L1
 func (fs *FeedService) readFeedCache(ctx context.Context, cacheKey string, ttl time.Duration) ([]FeedItem, bool) {
 	if items, ok := fs.localCache.get(cacheKey); ok {
@@ -386,16 +439,23 @@ func (fs *FeedService) GetFeed(ctx context.Context, req FeedRequest) (*FeedRespo
 }
 
 func (fs *FeedService) getLatestFeed(ctx context.Context, req FeedRequest) (*FeedResponse, error) {
-	cacheKey := fs.cacheKey("feed:latest:%d:%d:%d", req.AccountID, req.Cursor, req.Limit)
+	offset := int(req.Cursor)
+	if offset < 0 {
+		offset = 0
+	}
+	cacheKey := fs.cacheKey("feed:latest:%d:%d:%d:%d", req.AccountID, offset, req.Limit, fs.currentGen(ctx))
 	if items, ok := fs.readFeedCache(ctx, cacheKey, CacheTTL); ok {
-		return &FeedResponse{Items: items, HasMore: len(items) == req.Limit, Next: req.Cursor + int64(req.Limit)}, nil
+		return &FeedResponse{Items: items, HasMore: len(items) == req.Limit, Next: int64(offset) + int64(req.Limit)}, nil
 	}
 
+	var hasMore bool
 	items, err := fs.flight.Do(cacheKey, func() ([]FeedItem, error) {
-		videos, err := fs.videoRepo.FindLatest(ctx, req.Limit)
+		// cursor 是已经翻过的条数：同一页不同 cursor 不会拿到同一批视频
+		videos, err := fs.videoRepo.FindLatest(ctx, req.Limit, offset)
 		if err != nil {
 			return nil, err
 		}
+		hasMore = len(videos) == req.Limit
 
 		built, err := fs.buildFeedItems(ctx, videos, req.AccountID)
 		if err != nil {
@@ -411,8 +471,8 @@ func (fs *FeedService) getLatestFeed(ctx context.Context, req FeedRequest) (*Fee
 
 	return &FeedResponse{
 		Items:   items,
-		HasMore: len(items) == req.Limit,
-		Next:    req.Cursor + int64(req.Limit),
+		HasMore: hasMore,
+		Next:    int64(offset) + int64(req.Limit),
 	}, nil
 }
 
@@ -423,7 +483,7 @@ func (fs *FeedService) getHotFeed(ctx context.Context, req FeedRequest) (*FeedRe
 	}
 
 	items, err := fs.flight.Do(cacheKey, func() ([]FeedItem, error) {
-		videos, err := fs.videoRepo.FindLatest(ctx, req.Limit*2)
+		videos, err := fs.videoRepo.FindLatest(ctx, req.Limit*2, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -546,7 +606,7 @@ func (fs *FeedService) getFollowingFeed(ctx context.Context, req FeedRequest) (*
 		return &FeedResponse{Items: []FeedItem{}, HasMore: false, Next: 0}, nil
 	}
 
-	cacheKey := fs.cacheKey("feed:following:%d:%d:%d", req.AccountID, req.Cursor, req.Limit)
+	cacheKey := fs.cacheKey("feed:following:%d:%d:%d:%d", req.AccountID, req.Cursor, req.Limit, fs.currentGen(ctx))
 	if items, ok := fs.readFeedCache(ctx, cacheKey, CacheTTL); ok {
 		return &FeedResponse{Items: items, HasMore: len(items) == req.Limit, Next: req.Cursor + int64(req.Limit)}, nil
 	}
@@ -595,7 +655,7 @@ func (fs *FeedService) getTagFeed(ctx context.Context, req FeedRequest) (*FeedRe
 		return fs.getLatestFeed(ctx, req)
 	}
 
-	cacheKey := fs.cacheKey("feed:tag:%s:%d:%d:%d", req.Tag, req.AccountID, req.Cursor, req.Limit)
+	cacheKey := fs.cacheKey("feed:tag:%s:%d:%d:%d:%d", req.Tag, req.AccountID, req.Cursor, req.Limit, fs.currentGen(ctx))
 	if items, ok := fs.readFeedCache(ctx, cacheKey, CacheTTL); ok {
 		return &FeedResponse{Items: items, HasMore: len(items) == req.Limit, Next: req.Cursor + int64(req.Limit)}, nil
 	}

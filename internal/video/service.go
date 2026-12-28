@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"log"
 	"mime/multipart"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -55,6 +57,18 @@ type VectorRemover interface {
 	Delete(ctx context.Context, videoID uint) error
 }
 
+// FeedInvalidator 让 feed 缓存失效。公开视频集合发生变化（发布、上下线、删除）后必须调用，
+// 否则“最新”流要等缓存过期才会反映变化。
+type FeedInvalidator interface {
+	InvalidateLatest(ctx context.Context)
+}
+
+const (
+	maxTitleLength       = 100  // 与 videos.title 的 varchar(255) 留出余量
+	maxDescriptionLength = 2000
+	maxTagsLength        = 512 // 与 videos.tags 的 varchar(512) 对齐
+)
+
 type VideoService struct {
 	videoRepository     VideoRepo
 	accountRepo         account.AccountRepo
@@ -67,6 +81,7 @@ type VideoService struct {
 	moderationAuditor   moderation.Auditor
 	contentAnalyzer     ContentAnalyzePublisher
 	vectorRemover       VectorRemover
+	feedInvalidator     FeedInvalidator
 }
 
 func NewVideoService(videoRepository VideoRepo, accountRepo account.AccountRepo, uploadService *UploadService, baseURL string, timeline TimelineService) *VideoService {
@@ -109,6 +124,36 @@ func (vs *VideoService) SetVectorRemover(remover VectorRemover) {
 	vs.vectorRemover = remover
 }
 
+// SetFeedInvalidator 注入 feed 缓存失效能力；未注入时 feed 依赖缓存过期
+func (vs *VideoService) SetFeedInvalidator(invalidator FeedInvalidator) {
+	vs.feedInvalidator = invalidator
+}
+
+// invalidatePublicFeeds 在公开视频集合变化后让 feed 缓存立即失效
+func (vs *VideoService) invalidatePublicFeeds(ctx context.Context) {
+	if vs.feedInvalidator != nil {
+		vs.feedInvalidator.InvalidateLatest(ctx)
+	}
+}
+
+// validateUploadParams 校验标题、简介、标签的长度，避免超长内容触发数据库截断错误
+func validateUploadParams(title, description, tags string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return apierror.ErrTitleRequired
+	}
+	if utf8.RuneCountInString(title) > maxTitleLength {
+		return apierror.ErrContentTooLong
+	}
+	if utf8.RuneCountInString(description) > maxDescriptionLength {
+		return apierror.ErrContentTooLong
+	}
+	if len(tags) > maxTagsLength {
+		return apierror.ErrContentTooLong
+	}
+	return nil
+}
+
 // UploadVideo 上传视频
 func (vs *VideoService) UploadVideo(
 	ctx context.Context,
@@ -118,8 +163,8 @@ func (vs *VideoService) UploadVideo(
 	coverFile *multipart.FileHeader,
 ) (*UploadVideoResponse, error) {
 	// 1. 必传参数校验
-	if title == "" {
-		return nil, errors.New("title is required")
+	if err := validateUploadParams(title, description, tags); err != nil {
+		return nil, err
 	}
 	visibility, err := NormalizeVisibility(visibility)
 	if err != nil {
@@ -213,6 +258,11 @@ func (vs *VideoService) UploadVideo(
 		}
 	}()
 
+	// 10. 公开视频进入 feed，缓存立即失效
+	if IsPublic(visibility) {
+		vs.invalidatePublicFeeds(ctx)
+	}
+
 	return resp, nil
 }
 
@@ -239,6 +289,9 @@ func (vs *VideoService) UpdateVisibility(ctx context.Context, videoID, accountID
 		return err
 	}
 	item.Visibility = normalized
+
+	// 公开与非公开之间切换，feed 的可见内容都变了
+	vs.invalidatePublicFeeds(ctx)
 
 	if vs.timeline != nil {
 		if IsPublic(normalized) {
@@ -405,8 +458,9 @@ func (vs *VideoService) ReportView(ctx context.Context, videoID uint) error {
 	return vs.videoRepository.IncreaseViewCount(ctx, videoID)
 }
 
-// DeleteVideo 删除视频
-func (vs *VideoService) DeleteVideo(ctx context.Context, videoID uint, accountID uint) error {
+// DeleteVideo 删除视频：只有作者本人可以删除，非作者一律 403。
+// 仓库层会在同一事务里清掉这条视频的点赞、评论和相关的视频消息。
+func (vs *VideoService) DeleteVideo(ctx context.Context, videoID, accountID uint) error {
 	video, err := vs.videoRepository.FindByID(ctx, videoID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -416,12 +470,17 @@ func (vs *VideoService) DeleteVideo(ctx context.Context, videoID uint, accountID
 	}
 
 	if video.AccountID != accountID {
-		return apierror.ErrUnauthorized
+		return apierror.ErrAccessDenied
 	}
 
 	if err := vs.videoRepository.DeleteVideo(ctx, videoID); err != nil {
 		return err
 	}
+
+	if remover, ok := vs.timeline.(TimelineRemover); ok {
+		_ = remover.RemoveFromTimeline(ctx, videoID)
+	}
+	vs.invalidatePublicFeeds(ctx)
 
 	// 同步删除搜索引擎文档与向量索引（异步，失败不影响业务）
 	go func() {
@@ -437,5 +496,8 @@ func (vs *VideoService) DeleteVideo(ctx context.Context, videoID uint, accountID
 		}
 	}()
 
+	if vs.uploadService == nil {
+		return nil
+	}
 	return vs.uploadService.DeleteVideoFiles(video.VideoPath, video.CoverPath)
 }

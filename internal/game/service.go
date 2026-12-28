@@ -223,7 +223,8 @@ func (gs *GameService) DeleteGame(ctx context.Context, gameID, accountID uint) e
 		return err
 	}
 	if game.AccountID != accountID {
-		return apierror.ErrUnauthorized
+		// 已登录但不是作者：是权限问题而不是未认证
+		return apierror.ErrAccessDenied
 	}
 	if err := gs.gameRepository.DeleteGame(ctx, gameID); err != nil {
 		return err

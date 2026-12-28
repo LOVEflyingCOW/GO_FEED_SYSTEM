@@ -19,7 +19,7 @@ func AuthMiddleware() gin.HandlerFunc {
 		}
 
 		if !strings.HasPrefix(authHeader, "Bearer ") {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid authorization header"})
+			c.JSON(http.StatusUnauthorized, gin.H{"error": apierror.ErrInvalidAuthorizationFormat.Error()})
 			c.Abort()
 			return
 		}
@@ -27,7 +27,8 @@ func AuthMiddleware() gin.HandlerFunc {
 		tokenString := authHeader[7:]
 		claims, err := auth.ParseToken(tokenString)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+			// 统一用固定的错误文案：JWT 库的错误信息会透露“已过期”还是“签名不对”等细节
+			c.JSON(http.StatusUnauthorized, gin.H{"error": apierror.ErrInvalidToken.Error()})
 			c.Abort()
 			return
 		}

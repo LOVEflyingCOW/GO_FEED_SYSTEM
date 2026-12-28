@@ -6,6 +6,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"feedsystem_video_go/internal/account"
 	"feedsystem_video_go/internal/apierror"
@@ -156,11 +157,25 @@ func (cs *CommentService) createMentionMessages(ctx context.Context, c *Comment,
 	}
 }
 
+// MaxContentLength 是单条评论的字符上限
+const MaxContentLength = 500
+
+// validateContent 校验评论内容：不能为空白，且不超过长度上限
+func validateContent(content string) error {
+	if strings.TrimSpace(content) == "" {
+		return apierror.ErrContentRequired
+	}
+	if utf8.RuneCountInString(content) > MaxContentLength {
+		return apierror.ErrContentTooLong
+	}
+	return nil
+}
+
 // CreateComment 创建评论
 func (cs *CommentService) CreateComment(ctx context.Context, accountID, videoID uint, content string, replyTo uint) (*CreateCommentResponse, error) {
 	// 参数校验
-	if content == "" {
-		return nil, apierror.ErrContentRequired
+	if err := validateContent(content); err != nil {
+		return nil, err
 	}
 
 	// 校验视频是否存在
@@ -172,13 +187,17 @@ func (cs *CommentService) CreateComment(ctx context.Context, accountID, videoID 
 		return nil, err
 	}
 
-	// 校验回复目标评论是否存在（如果有回复）
+	// 校验回复目标：评论必须存在，且属于同一个视频
 	if replyTo > 0 {
-		if _, err := cs.commentRepository.FindByID(ctx, replyTo); err != nil {
+		parent, err := cs.commentRepository.FindByID(ctx, replyTo)
+		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil, apierror.ErrReplyToNotFound
 			}
 			return nil, err
+		}
+		if parent.VideoID != videoID {
+			return nil, apierror.ErrReplyVideoMismatch
 		}
 	}
 
@@ -246,19 +265,22 @@ func (cs *CommentService) DeleteComment(ctx context.Context, commentID, accountI
 		return err
 	}
 
-	// 权限校验
+	// 权限校验：只有评论作者可以删除
 	if comment.AccountID != accountID {
-		return apierror.ErrUnauthorized
+		return apierror.ErrAccessDenied
 	}
 
-	// 删除评论
-	if err := cs.commentRepository.DeleteComment(ctx, commentID); err != nil {
+	// 连同回复一起删除，并按实际删除的条数递减评论数
+	deleted, err := cs.commentRepository.DeleteComment(ctx, commentID)
+	if err != nil {
 		return err
 	}
-
-	// 更新视频评论数
-	if err := cs.videoRepository.DecreaseCommentCount(ctx, comment.VideoID); err != nil {
-		logger.Warn("CommentService", "failed to decrease comment count: %v", err)
+	if deleted > 0 {
+		if err := cs.videoRepository.UpdateVideo(ctx, comment.VideoID, map[string]interface{}{
+			"comment_count": gorm.Expr("comment_count - ?", deleted),
+		}); err != nil {
+			logger.Warn("CommentService", "failed to decrease comment count by %d: %v", deleted, err)
+		}
 	}
 
 	// 发布评论删除消息

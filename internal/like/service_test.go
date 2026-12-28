@@ -32,11 +32,15 @@ func strconvKey(a, v uint) string {
 	return strconv.FormatUint(uint64(a), 10) + "-" + strconv.FormatUint(uint64(v), 10)
 }
 
-func (m *mockLikeRepo) CreateLike(ctx context.Context, like *Like) error {
+func (m *mockLikeRepo) CreateLike(ctx context.Context, like *Like) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// 与真实仓库一致：唯一索引冲突时不插入，返回 false
+	if _, exists := m.likes[m.key(like.AccountID, like.VideoID)]; exists {
+		return false, nil
+	}
 	m.likes[m.key(like.AccountID, like.VideoID)] = like
-	return nil
+	return true, nil
 }
 
 func (m *mockLikeRepo) DeleteLike(ctx context.Context, accountID, videoID uint) error {
@@ -189,7 +193,7 @@ func (m *mockVideoRepo) DecreaseCommentCount(ctx context.Context, videoID uint) 
 	return nil
 }
 
-func (m *mockVideoRepo) FindLatest(ctx context.Context, limit int) ([]*video.Video, error) {
+func (m *mockVideoRepo) FindLatest(ctx context.Context, limit, offset int) ([]*video.Video, error) {
 	return nil, nil
 }
 

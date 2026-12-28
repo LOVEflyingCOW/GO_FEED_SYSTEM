@@ -9,7 +9,7 @@ import (
 
 // LikeRepo 定义点赞仓库接口，用于解耦具体实现
 type LikeRepo interface {
-	CreateLike(ctx context.Context, like *Like) error
+	CreateLike(ctx context.Context, like *Like) (bool, error)
 	DeleteLike(ctx context.Context, accountID, videoID uint) error
 	FindLike(ctx context.Context, accountID, videoID uint) (*Like, error)
 	ExistsLike(ctx context.Context, accountID, videoID uint) (bool, error)
@@ -28,9 +28,11 @@ func NewLikeRepository(db *gorm.DB) *LikeRepository {
 	return &LikeRepository{db: db}
 }
 
-// 只允许每个用户对每个视频点赞一次
-func (lr *LikeRepository) CreateLike(ctx context.Context, like *Like) error {
-	return lr.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(like).Error
+// CreateLike 插入点赞记录，返回是否真的插入。
+// (account_id, video_id) 上有唯一索引，重复点赞不会落库并返回 false，调用方据此决定是否累加计数。
+func (lr *LikeRepository) CreateLike(ctx context.Context, like *Like) (bool, error) {
+	result := lr.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(like)
+	return result.RowsAffected > 0, result.Error
 }
 
 // 删除点赞

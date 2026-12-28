@@ -101,7 +101,7 @@ func newBenchmarkVideoRepo(numVideos int) *benchmarkVideoRepo {
 	return r
 }
 
-func (r *benchmarkVideoRepo) FindLatest(ctx context.Context, limit int) ([]*video.Video, error) {
+func (r *benchmarkVideoRepo) FindLatest(ctx context.Context, limit, offset int) ([]*video.Video, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	n := min(limit, len(r.videos))
@@ -141,11 +141,11 @@ func (r *benchmarkVideoRepo) FindByAccountIDs(ctx context.Context, accountIDs []
 }
 
 func (r *benchmarkVideoRepo) FindByTag(ctx context.Context, tag string, limit, offset int) ([]*video.Video, error) {
-	return r.FindLatest(ctx, limit)
+	return r.FindLatest(ctx, limit, offset)
 }
 
 func (r *benchmarkVideoRepo) Search(ctx context.Context, keyword string, limit, offset int) ([]*video.Video, error) {
-	return r.FindLatest(ctx, limit)
+	return r.FindLatest(ctx, limit, offset)
 }
 
 func (r *benchmarkVideoRepo) FindByIDs(ctx context.Context, ids []uint) ([]*video.Video, error) {
@@ -252,7 +252,7 @@ type benchmarkLikeRepo struct{}
 
 func newBenchmarkLikeRepo() *benchmarkLikeRepo { return &benchmarkLikeRepo{} }
 
-func (r *benchmarkLikeRepo) CreateLike(ctx context.Context, l *like.Like) error { return nil }
+func (r *benchmarkLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, error) { return true, nil }
 func (r *benchmarkLikeRepo) DeleteLike(ctx context.Context, accountID, videoID uint) error {
 	return nil
 }
@@ -534,7 +534,7 @@ func BenchmarkBuildFeedItems_Naive(b *testing.B) {
 			accountRepo := newBenchmarkAccountRepo()
 			svc := NewFeedService(videoRepo, accountRepo, nil, nil, nil, "http://test.com")
 			ctx := context.Background()
-			videos, _ := videoRepo.FindLatest(ctx, bm.limit)
+			videos, _ := videoRepo.FindLatest(ctx, bm.limit, 0)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				_, _ = svc.buildFeedItems_Naive(ctx, videos, 0)
@@ -558,7 +558,7 @@ func BenchmarkBuildFeedItems_Optimized(b *testing.B) {
 			accountRepo := newBenchmarkAccountRepo()
 			svc := NewFeedService(videoRepo, accountRepo, nil, nil, nil, "http://test.com")
 			ctx := context.Background()
-			videos, _ := videoRepo.FindLatest(ctx, bm.limit)
+			videos, _ := videoRepo.FindLatest(ctx, bm.limit, 0)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				_, _ = svc.buildFeedItems(ctx, videos, 0)

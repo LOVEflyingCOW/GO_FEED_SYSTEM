@@ -439,6 +439,8 @@ func main() {
 	//注入搜索引擎（feed 搜索）与索引同步（视频上下线）
 	feedService.SetSearchEngine(esClient)
 	videoService.SetSearchIndexer(esClient)
+	// 公开视频增减后让 feed 缓存立即失效
+	videoService.SetFeedInvalidator(feedService)
 
 	// AI 结果回流：标签回写视频主表与 ES、质量分作为 feed 降权因子
 	// 两者都只在 AI 模块启用时接线；ES 未启用时 IndexVideo 内部直接返回 nil

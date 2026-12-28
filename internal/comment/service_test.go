@@ -83,14 +83,15 @@ func (m *mockCommentRepo) FindByVideoID(ctx context.Context, videoID uint, page,
 	return list[offset:end], total, nil
 }
 
-func (m *mockCommentRepo) DeleteComment(ctx context.Context, id uint) error {
+// 与真实仓库一致：返回实际删除的条数
+func (m *mockCommentRepo) DeleteComment(ctx context.Context, id uint) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.comments[id]; !ok {
-		return gorm.ErrRecordNotFound
+		return 0, gorm.ErrRecordNotFound
 	}
 	delete(m.comments, id)
-	return nil
+	return 1, nil
 }
 
 func (m *mockCommentRepo) CountByVideoID(ctx context.Context, videoID uint) (int64, error) {
@@ -238,7 +239,7 @@ func (m *mockVideoRepo) DecreaseCommentCount(ctx context.Context, videoID uint) 
 	return nil
 }
 
-func (m *mockVideoRepo) FindLatest(ctx context.Context, limit int) ([]*video.Video, error) {
+func (m *mockVideoRepo) FindLatest(ctx context.Context, limit, offset int) ([]*video.Video, error) {
 	return nil, nil
 }
 
@@ -524,7 +525,8 @@ func TestDeleteComment_WrongUser(t *testing.T) {
 	assert.NoError(t, err)
 
 	err = svc.DeleteComment(context.Background(), c.ID, acc2.ID)
-	assert.Equal(t, apierror.ErrUnauthorized, err)
+	// 已登录但不是作者，是权限问题（403），不是未认证（401）
+	assert.Equal(t, apierror.ErrAccessDenied, err)
 }
 
 func TestListComments_Success(t *testing.T) {
