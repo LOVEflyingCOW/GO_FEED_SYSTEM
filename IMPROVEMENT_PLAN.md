@@ -330,7 +330,7 @@
 - 没有配置的依赖（Redis、RabbitMQ、ES）按“未启用”处理：点赞、评论走同步路径，探针按正常处理。
 - 日志默认 JSON（本地 `LOG_FORMAT=text`）；指标在独立的 9090 端口。
 - 启动时自动迁移默认开启，生产环境建议 `DATABASE_AUTO_MIGRATE=false` 并单独执行 `go run ./cmd/migrate up`；表结构落后于代码时拒绝启动。
-- `go.mod` 钉了 `toolchain go1.26.12`：你的 go 环境里 `GOSUMDB=off` 会挡住首次下载，先执行一次 `GOSUMDB=sum.golang.google.cn go version`。
+- 曾在 `go.mod` 钉过 `toolchain go1.26.12` 来修标准库漏洞，但你本机 `GOSUMDB=off` 会让每条 go 命令都报错，已经去掉：本地用你安装的 Go 1.26.1，CI 和 Docker 镜像用最新的 1.26 补丁版本。建议你把本机 Go 升到最新的 1.26.x。
 - 依赖升级：amqp091-go 1.11 → 1.17、quic-go、x/crypto、x/net；前端 Vite 7、vitest 5、pinia 3、`@lucide/vue`（替换已废弃的 lucide-vue-next）。
 - 评论通知只推给视频作者（回复时再给被回复的评论作者），不再广播。
 - 搜索历史同一关键词只保留一条（迁移会清掉旧库里的重复行，搜索历史表会建唯一索引）。
