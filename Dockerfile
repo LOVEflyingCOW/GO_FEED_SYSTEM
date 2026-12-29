@@ -21,12 +21,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # 运行阶段用 alpine：apk 走 HTTP 的 CDN，不受代理证书影响；静态编译的 Go 程序不依赖 glibc
 FROM alpine:3.21 AS runtime
-# 国内网络可以 --build-arg APK_MIRROR=https://mirrors.tuna.tsinghua.edu.cn 加速
+# 国内网络可以 --build-arg APK_MIRROR=http://mirrors.tuna.tsinghua.edu.cn 加速
 ARG APK_MIRROR=http://dl-cdn.alpinelinux.org
-RUN sed -i "s#http://dl-cdn.alpinelinux.org#${APK_MIRROR}#g" /etc/apk/repositories \
+# 装运行依赖，并创建运行用户：不用 root，只能写自己的上传目录
+RUN sed -i -E "s#https?://dl-cdn.alpinelinux.org#${APK_MIRROR}#g" /etc/apk/repositories \
  && apk add --no-cache ffmpeg ca-certificates tzdata curl \
- # 运行用户不用 root，只能写自己的上传目录
- && adduser -S -u 10001 -h /app -s /sbin/nologin app
+ && addgroup -S -g 10001 app \
+ && adduser -S -u 10001 -G app -h /app -s /sbin/nologin app
 WORKDIR /app
 COPY --from=build /out/server /out/migrate /out/e2e /app/
 COPY configs/config.yaml /app/configs/config.yaml

@@ -4,11 +4,13 @@
 # 这是独立于 docker-compose.yml（本地开发依赖）的一套环境，用自己的卷和端口，
 # 两者可以同时运行互不影响。启动：cp .env.example .env && docker compose -f deploy/compose.yaml up -d --build
 # 打开 http://localhost:8088 即可使用；指标在 http://localhost:9090/metrics。
+# 每个服务都有内存上限，整栈大约 2GB；构建时限制并行度，内存小的机器也不会被拖垮。
 name: feedsystem-app
 
 services:
   mysql:
     image: mysql:8.0
+    mem_limit: 600m
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: feedsystem
@@ -17,13 +19,16 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD}"]
+      # 必须走 TCP：MySQL 首次初始化时会先起一个只监听 socket 的临时实例，-h localhost 会在它上面误判为就绪
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 10s
       timeout: 5s
       retries: 12
+      start_period: 20s
 
   redis:
     image: redis:7-alpine
+    mem_limit: 64m
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"]
     volumes:
       - redis_data:/data
@@ -37,6 +42,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:3-management-alpine
+    mem_limit: 400m
     environment:
       RABBITMQ_DEFAULT_USER: admin
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
@@ -56,7 +62,8 @@ services:
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
         APK_MIRROR: ${APK_MIRROR:-http://dl-cdn.alpinelinux.org}
     image: feedsystem-app/backend:${TAG:-latest}
-    entrypoint: ["/app/migrate", "up"]
+    # 依赖刚就绪时偶尔还会拒绝连接，重试几次再放弃
+    entrypoint: ["/bin/sh", "-c", "for i in 1 2 3 4 5 6 7 8 9 10; do /app/migrate up && exit 0; sleep 3; done; exit 1"]
     environment: &app-env
       DATABASE_HOST: mysql
       DATABASE_PORT: "3306"
@@ -78,6 +85,7 @@ services:
 
   backend:
     image: feedsystem-app/backend:${TAG:-latest}
+    mem_limit: 512m
     environment: *app-env
     ports:
       # 指标与探针单独一个端口，不经过前端 nginx
@@ -112,6 +120,7 @@ services:
         condition: service_healthy
 
   frontend:
+    mem_limit: 32m
     build:
       context: ../frontend
       args:
