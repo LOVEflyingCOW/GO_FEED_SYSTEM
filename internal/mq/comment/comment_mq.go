@@ -2,8 +2,7 @@ package comment
 
 import (
 	"context"
-	"encoding/json"
-	"log"
+	"time"
 
 	"feedsystem_video_go/internal/mq/rabbitmq"
 )
@@ -23,25 +22,28 @@ type CommentMessage struct {
 
 type CommentMQ struct {
 	client *rabbitmq.Client
+	queue  string
 }
 
 func NewCommentMQ(client *rabbitmq.Client) (*CommentMQ, error) {
-	err := client.DeclareExchange(CommentExchange, "direct", true, false, false, false, nil)
-	if err != nil {
+	return NewCommentMQOnQueue(client, CommentQueue)
+}
+
+// NewCommentMQOnQueue 在指定队列上构建，集成测试用独立的队列名。
+func NewCommentMQOnQueue(client *rabbitmq.Client, queue string) (*CommentMQ, error) {
+	if err := client.DeclareExchange(CommentExchange, "direct", true, false, false, false, nil); err != nil {
 		return nil, err
 	}
-
-	_, err = client.DeclareQueue(CommentQueue, true, false, false, false, nil)
-	if err != nil {
+	if _, err := client.DeclareQueue(queue, true, false, false, false, nil); err != nil {
 		return nil, err
 	}
-
-	err = client.BindQueue(CommentQueue, "comment", CommentExchange, false, nil)
-	if err != nil {
+	if err := client.EnsureDeadLetterQueue(queue); err != nil {
 		return nil, err
 	}
-
-	return &CommentMQ{client: client}, nil
+	if err := client.BindQueue(queue, "comment", CommentExchange, false, nil); err != nil {
+		return nil, err
+	}
+	return &CommentMQ{client: client, queue: queue}, nil
 }
 
 func (mq *CommentMQ) PublishCreate(comment CommentMessage) error {
@@ -54,25 +56,7 @@ func (mq *CommentMQ) PublishDelete(comment CommentMessage) error {
 	return mq.client.PublishJSON(CommentExchange, "comment", comment)
 }
 
-func (mq *CommentMQ) Consume(ctx context.Context, handler func(CommentMessage) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	go mq.client.ConsumeLoop(ctx, CommentQueue, "", false, false, false, false, nil, func(body []byte) rabbitmq.DeliveryResult {
-		var msg CommentMessage
-		if err := json.Unmarshal(body, &msg); err != nil {
-			log.Printf("failed to unmarshal comment message: %v", err)
-			return rabbitmq.DeliveryDrop
-		}
-
-		if err := handler(msg); err != nil {
-			log.Printf("failed to handle comment message: %v", err)
-			return rabbitmq.DeliveryRequeue
-		}
-
-		return rabbitmq.DeliveryAck
-	})
-
-	return nil
+// Consume 消费评论消息。处理失败按 RetryPolicy 重试，超过次数后进 <queue>.dlq 留档。
+func (mq *CommentMQ) Consume(ctx context.Context, handler func(ctx context.Context, msg CommentMessage) error) error {
+	return rabbitmq.ConsumeJSON(ctx, mq.client, rabbitmq.RetryPolicy{Queue: mq.queue, Timeout: 30 * time.Second}, handler)
 }

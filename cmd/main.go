@@ -556,7 +556,7 @@ func main() {
 
 		// Comment Worker
 		if commentMQ != nil {
-			commentWorker := worker.NewCommentWorker(sseHub, commentMQ)
+			commentWorker := worker.NewCommentWorker(sseHub, commentMQ, worker.NewRepoCommentTargets(videoRepo, commentRepo))
 			go commentWorker.Run(ctx)
 			log.Printf("CommentWorker started")
 		}

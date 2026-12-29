@@ -2,8 +2,7 @@ package like
 
 import (
 	"context"
-	"encoding/json"
-	"log"
+	"time"
 
 	"feedsystem_video_go/internal/mq/rabbitmq"
 )
@@ -19,66 +18,40 @@ type LikeMessage struct {
 
 type LikeMQ struct {
 	client *rabbitmq.Client
+	queue  string
 }
 
 func NewLikeMQ(client *rabbitmq.Client) (*LikeMQ, error) {
-	err := client.DeclareExchange(LikeExchange, "direct", true, false, false, false, nil)
-	if err != nil {
+	return NewLikeMQOnQueue(client, LikeQueue)
+}
+
+// NewLikeMQOnQueue 在指定队列上构建。线上用默认的 LikeQueue；集成测试用独立的队列名，
+// 避免测试消费者和线上 Worker 抢同一条队列里的消息。
+func NewLikeMQOnQueue(client *rabbitmq.Client, queue string) (*LikeMQ, error) {
+	if err := client.DeclareExchange(LikeExchange, "direct", true, false, false, false, nil); err != nil {
 		return nil, err
 	}
-
-	_, err = client.DeclareQueue(LikeQueue, true, false, false, false, nil)
-	if err != nil {
+	if _, err := client.DeclareQueue(queue, true, false, false, false, nil); err != nil {
 		return nil, err
 	}
-
-	err = client.BindQueue(LikeQueue, "like", LikeExchange, false, nil)
-	if err != nil {
+	if err := client.EnsureDeadLetterQueue(queue); err != nil {
 		return nil, err
 	}
-
-	return &LikeMQ{client: client}, nil
+	if err := client.BindQueue(queue, "like", LikeExchange, false, nil); err != nil {
+		return nil, err
+	}
+	return &LikeMQ{client: client, queue: queue}, nil
 }
 
 func (mq *LikeMQ) PublishLike(accountID, videoID uint) error {
-	msg := LikeMessage{
-		AccountID: accountID,
-		VideoID:   videoID,
-		Action:    "like",
-	}
-
-	return mq.client.PublishJSON(LikeExchange, "like", msg)
+	return mq.client.PublishJSON(LikeExchange, "like", LikeMessage{AccountID: accountID, VideoID: videoID, Action: "like"})
 }
 
 func (mq *LikeMQ) PublishUnlike(accountID, videoID uint) error {
-	msg := LikeMessage{
-		AccountID: accountID,
-		VideoID:   videoID,
-		Action:    "unlike",
-	}
-
-	return mq.client.PublishJSON(LikeExchange, "like", msg)
+	return mq.client.PublishJSON(LikeExchange, "like", LikeMessage{AccountID: accountID, VideoID: videoID, Action: "unlike"})
 }
 
-func (mq *LikeMQ) Consume(ctx context.Context, handler func(LikeMessage) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	go mq.client.ConsumeLoop(ctx, LikeQueue, "", false, false, false, false, nil, func(body []byte) rabbitmq.DeliveryResult {
-		var msg LikeMessage
-		if err := json.Unmarshal(body, &msg); err != nil {
-			log.Printf("failed to unmarshal like message: %v", err)
-			return rabbitmq.DeliveryDrop
-		}
-
-		if err := handler(msg); err != nil {
-			log.Printf("failed to handle like message: %v", err)
-			return rabbitmq.DeliveryRequeue
-		}
-
-		return rabbitmq.DeliveryAck
-	})
-
-	return nil
+// Consume 消费点赞消息。处理失败按 RetryPolicy 重试，超过次数后进 <queue>.dlq 留档。
+func (mq *LikeMQ) Consume(ctx context.Context, handler func(ctx context.Context, msg LikeMessage) error) error {
+	return rabbitmq.ConsumeJSON(ctx, mq.client, rabbitmq.RetryPolicy{Queue: mq.queue, Timeout: 30 * time.Second}, handler)
 }

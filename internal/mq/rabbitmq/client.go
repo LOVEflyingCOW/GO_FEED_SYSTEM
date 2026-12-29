@@ -264,8 +264,16 @@ func WaitCtx(ctx context.Context, d time.Duration) bool {
 }
 
 // ConsumeLoop 持续消费 queue，直到 ctx 取消；连接/通道断开时自动重连。
-// handler 返回 DeliveryResult 以决定 Ack/Nack。
+// handler 返回 DeliveryResult 以决定 Ack/Nack。只需要消息体的简单消费者用它；
+// 需要读 header（如重试次数）的用 ConsumeDelivery 或 ConsumeJSON。
 func (c *Client) ConsumeLoop(ctx context.Context, queue, consumer string, autoAck, exclusive, noLocal, noWait bool, args amqp091.Table, handler func(body []byte) DeliveryResult) {
+	c.ConsumeDelivery(ctx, queue, consumer, autoAck, exclusive, noLocal, noWait, args, func(d amqp091.Delivery) DeliveryResult {
+		return handler(d.Body)
+	})
+}
+
+// ConsumeDelivery 与 ConsumeLoop 相同，但把整条消息（含 header）交给 handler。
+func (c *Client) ConsumeDelivery(ctx context.Context, queue, consumer string, autoAck, exclusive, noLocal, noWait bool, args amqp091.Table, handler func(d amqp091.Delivery) DeliveryResult) {
 	const reconnectDelay = 2 * time.Second
 
 	for {
@@ -296,7 +304,7 @@ func (c *Client) ConsumeLoop(ctx context.Context, queue, consumer string, autoAc
 						return
 					}
 
-					switch handler(d.Body) {
+					switch handler(d) {
 					case DeliveryAck:
 						if err := d.Ack(false); err != nil {
 							log.Printf("failed to ack message: %v", err)
@@ -306,6 +314,10 @@ func (c *Client) ConsumeLoop(ctx context.Context, queue, consumer string, autoAc
 							log.Printf("failed to nack message: %v", err)
 						}
 					case DeliveryDrop:
+						if err := d.Nack(false, false); err != nil {
+							log.Printf("failed to nack message: %v", err)
+						}
+					default:
 						if err := d.Nack(false, false); err != nil {
 							log.Printf("failed to nack message: %v", err)
 						}
@@ -327,4 +339,15 @@ func (c *Client) ConsumeLoop(ctx context.Context, queue, consumer string, autoAc
 			return
 		}
 	}
+}
+
+// DeleteQueue 删除队列；ifUnused / ifEmpty 为 true 时只在无消费者 / 无消息时删除。集成测试清理用。
+func (c *Client) DeleteQueue(name string, ifUnused, ifEmpty bool) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.channel == nil {
+		return fmt.Errorf("channel is nil")
+	}
+	_, err := c.channel.QueueDelete(name, ifUnused, ifEmpty, false)
+	return err
 }

@@ -302,9 +302,14 @@ func (ls *LikeService) PersistLike(ctx context.Context, accountID, videoID uint)
 	return err
 }
 
-// PersistUnlike 真正执行取消点赞落库，供消息队列 Worker 调用
+// PersistUnlike 真正执行取消点赞落库，供消息队列 Worker 调用。
+// 消息至少投递一次：重复收到的取消点赞不能再报错，否则会被当成失败重试到死信。
+// 已经没有这条点赞时直接视为成功。
 func (ls *LikeService) PersistUnlike(ctx context.Context, accountID, videoID uint) error {
 	_, err := ls.UnlikeVideo(ctx, accountID, videoID)
+	if errors.Is(err, apierror.ErrLikeNotFound) {
+		return nil
+	}
 	return err
 }
 
