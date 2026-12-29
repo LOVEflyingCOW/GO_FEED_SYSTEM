@@ -47,6 +47,16 @@ func TestMallRoutes(t *testing.T) {
 	list := h.do("GET", "/api/v1/mall/products?page=1&limit=10", "", nil)
 	assert.Equal(t, 200, list.status)
 	assert.Equal(t, float64(1), list.body["total"])
+	myProducts := h.do("GET", "/api/v1/mall/my/products?page=1&limit=10", sellerToken, nil)
+	assert.Equal(t, 200, myProducts.status, myProducts.raw)
+	assert.Equal(t, float64(1), myProducts.body["total"], "the seller sees their own product including off-sale ones")
+
+	// 手动触发超时关单只允许管理员；没有超时订单时关闭 0 笔
+	assert.Equal(t, 403, h.do("POST", "/api/v1/mall/close-timeout-orders", buyerToken, nil).status)
+	admin := h.registerAdmin("mall_admin")
+	closed := h.do("POST", "/api/v1/mall/close-timeout-orders", admin, nil)
+	assert.Equal(t, 200, closed.status, closed.raw)
+	assert.Equal(t, float64(0), closed.body["closed"])
 	detail := h.do("GET", fmt.Sprintf("/api/v1/mall/products/%d", productID), "", nil)
 	assert.Equal(t, 200, detail.status)
 	assert.Equal(t, "键盘", detail.body["title"])

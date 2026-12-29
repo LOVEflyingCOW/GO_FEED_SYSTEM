@@ -44,16 +44,6 @@ func (ar *AccountRepository) CreateAccount(ctx context.Context, account *Account
 	return nil
 }
 
-func (ar *AccountRepository) Rename(ctx context.Context, id uint, newUsername string) error {
-	result := ar.db.WithContext(ctx).Model(&Account{}).Where("id = ?", id).Update("username", newUsername)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
-}
 func (ar *AccountRepository) RenameWithToken(ctx context.Context, id uint, newUsername string, token string) error {
 	result := ar.db.WithContext(ctx).Model(&Account{}).Where("id = ?", id).Updates(map[string]any{
 		"username": newUsername,
@@ -132,20 +122,8 @@ func (ar *AccountRepository) UpdateAvatar(ctx context.Context, accountID uint, a
 	return ar.db.WithContext(ctx).Model(&Account{}).Where("id = ?", accountID).Update("avatar_url", avatarURL).Error
 }
 
-func (ar *AccountRepository) UpdateToken(ctx context.Context, id uint, token string) error {
-	return ar.db.WithContext(ctx).Model(&Account{}).Where("id = ?", id).Update("token", token).Error
-}
-
 func (ar *AccountRepository) UpdateFields(ctx context.Context, id uint, updates map[string]interface{}) error {
 	return ar.db.WithContext(ctx).Model(&Account{}).Where("id = ?", id).Updates(updates).Error
-}
-
-func (ar *AccountRepository) FindAll(ctx context.Context) ([]*Account, error) {
-	var accounts []*Account
-	if err := ar.db.WithContext(ctx).Find(&accounts).Error; err != nil {
-		return nil, err
-	}
-	return accounts, nil
 }
 
 // FindByIDs 批量查询用户（避免N+1查询）

@@ -232,7 +232,7 @@ func TestAccountRoutes(t *testing.T) {
 	assert.Equal(t, 200, changed.status, changed.raw)
 	assert.Equal(t, 401, h.do("GET", fmt.Sprintf("/api/v1/account/%d", id), bobToken, nil).status, "old access token must stop working")
 	assert.Equal(t, 401, h.do("POST", "/api/v1/account/login", "", map[string]string{"username": "bob", "password": "password123"}).status)
-	bobToken = h.login2("bob", "newpassword1")
+	h.login2("bob", "newpassword1")
 
 	// 登出后旧 token 失效
 	loggedOut := h.do("POST", "/api/v1/account/logout", token, nil)
@@ -595,4 +595,72 @@ func TestAccountProfileRoutes(t *testing.T) {
 	users := h.do("GET", "/api/v1/account/search?keyword=ali", "", nil)
 	assert.Equal(t, 200, users.status)
 	assert.Len(t, users.json, 1)
+}
+
+// 按作者列出视频、视频消息列表与已读、以及用 next_cursor 做键集翻页。
+func TestVideoListMessagesAndCursorPagination(t *testing.T) {
+	h := newHarness(t)
+	author, authorID := h.register("author")
+	other, otherID := h.register("other")
+
+	videoID := h.seedVideo(author)
+	// @someone 会给对方生成一条视频消息
+	commented := h.do("POST", fmt.Sprintf("/api/v1/comment/%d", videoID), author, map[string]interface{}{"content": "look @other"})
+	require.Equal(t, 200, commented.status, commented.raw)
+
+	// 作者的视频列表与 Feed 返回的是同一条视频
+	mine := h.do("GET", fmt.Sprintf("/api/v1/video/user/%d?page=1&limit=10", authorID), "", nil)
+	require.Equal(t, 200, mine.status, mine.raw)
+	assert.Equal(t, float64(1), mine.body["total"])
+	assert.Equal(t, 400, h.do("GET", "/api/v1/video/user/abc", "", nil).status)
+
+	inbox := h.do("GET", "/api/v1/message/video?page=1&limit=10", other, nil)
+	require.Equal(t, 200, inbox.status, inbox.raw)
+	messages := inbox.body["messages"].([]interface{})
+	require.Len(t, messages, 1)
+	assert.Equal(t, float64(1), inbox.body["unread_count"])
+	messageID := uint(messages[0].(map[string]interface{})["id"].(float64))
+	assert.Equal(t, 401, h.do("PUT", fmt.Sprintf("/api/v1/message/video/%d/read", messageID), "", nil).status)
+	assert.Equal(t, 200, h.do("PUT", fmt.Sprintf("/api/v1/message/video/%d/read", messageID), other, nil).status)
+	assert.Equal(t, float64(0), h.do("GET", "/api/v1/message/video", other, nil).body["unread_count"])
+
+	// 键集翻页：第一页带 next_cursor，翻页期间新插入的视频不会让第二页重复
+	for i := 0; i < 3; i++ {
+		h.seedVideo(author)
+	}
+	first := h.do("GET", "/api/v1/feed?limit=2", "", nil)
+	require.Equal(t, 200, first.status, first.raw)
+	cursor, _ := first.body["next_cursor"].(string)
+	require.NotEmpty(t, cursor)
+	firstIDs := map[float64]bool{}
+	for _, it := range first.body["items"].([]interface{}) {
+		firstIDs[it.(map[string]interface{})["video_id"].(float64)] = true
+	}
+
+	h.seedVideo(author) // 新视频插在最前面
+
+	second := h.do("GET", "/api/v1/feed?limit=2&cursor="+cursor, "", nil)
+	require.Equal(t, 200, second.status, second.raw)
+	assert.Equal(t, []float64{2, 1}, keys(second.body["items"].([]interface{})), "the new video does not shift the next page")
+	assert.Len(t, second.body["items"], 2)
+	for _, it := range second.body["items"].([]interface{}) {
+		id := it.(map[string]interface{})["video_id"].(float64)
+		assert.False(t, firstIDs[id], "video %v must not appear on both pages", id)
+	}
+	assert.NotEmpty(t, second.body["next_cursor"])
+	// 第二页恰好填满 limit 时 has_more 仍为 true，再翻一页为空并停止
+	third := h.do("GET", "/api/v1/feed?limit=2&cursor="+second.body["next_cursor"].(string), "", nil)
+	assert.Len(t, third.body["items"], 0)
+	assert.Equal(t, false, third.body["has_more"])
+	_, hasCursor := third.body["next_cursor"]
+	assert.False(t, hasCursor)
+	_ = otherID
+}
+
+func keys(items []interface{}) []float64 {
+	out := make([]float64, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.(map[string]interface{})["video_id"].(float64))
+	}
+	return out
 }

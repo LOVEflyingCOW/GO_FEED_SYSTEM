@@ -309,7 +309,8 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 			mallGroup.GET("/orders/:order_id", r.mallHandler.GetOrder)
 			mallGroup.POST("/orders/:order_id/pay", r.mallHandler.PayOrder)
 			mallGroup.POST("/orders/:order_id/cancel", r.mallHandler.CancelOrder)
-			mallGroup.POST("/close-timeout-orders", r.mallHandler.TimeoutClose)
+			// 手动触发超时关单会改订单状态和库存，只允许管理员；平时由后台任务每分钟自动执行
+			mallGroup.POST("/close-timeout-orders", middleware.RequireAdmin(), r.mallHandler.TimeoutClose)
 		}
 	}
 

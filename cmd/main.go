@@ -26,9 +26,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// defaultBodyLimit 是 JSON 接口的请求体上限；头像、视频、小游戏上传路由上会单独放宽。
-const defaultBodyLimit = 1 << 20
-
 func main() {
 	// 日志最先初始化：之后的每一条输出（包括标准库 log 和第三方库）都是结构化的 JSON
 	logger.Init("", "")

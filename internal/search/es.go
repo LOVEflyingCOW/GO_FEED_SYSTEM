@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -92,6 +93,10 @@ type ESClient struct {
 	enabled bool
 }
 
+// ErrESDisabled 表示没有配置 Elasticsearch。读操作返回它让调用方退化为 MySQL 搜索；
+// 写操作（索引、删除）在未启用时是空操作，返回 nil，避免每次上传都记一条错误日志。
+var ErrESDisabled = errors.New("elasticsearch disabled")
+
 func NewESClient(cfg config.ElasticsearchConfig) (*ESClient, error) {
 	if len(cfg.Addresses) == 0 {
 		return &ESClient{enabled: false}, nil
@@ -124,7 +129,7 @@ func (e *ESClient) Available() bool {
 
 func (e *ESClient) Ping(ctx context.Context) error {
 	if !e.Available() {
-		return fmt.Errorf("elasticsearch disabled")
+		return ErrESDisabled
 	}
 	res, err := e.client.Ping(e.client.Ping.WithContext(ctx))
 	if err != nil {
@@ -229,7 +234,7 @@ func (e *ESClient) SearchVideos(ctx context.Context, keyword string, limit, offs
 // SearchVideosWithFilter 在关键词检索基础上叠加作者/标签/时间过滤。
 func (e *ESClient) SearchVideosWithFilter(ctx context.Context, keyword string, limit, offset int, filter SearchFilter) ([]uint, error) {
 	if !e.Available() {
-		return nil, fmt.Errorf("elasticsearch disabled")
+		return nil, ErrESDisabled
 	}
 	if strings.TrimSpace(keyword) == "" {
 		return []uint{}, nil
@@ -279,7 +284,7 @@ func (e *ESClient) SearchVideosWithFilter(ctx context.Context, keyword string, l
 
 func (e *ESClient) Suggest(ctx context.Context, keyword string, limit int) ([]string, error) {
 	if !e.Available() {
-		return nil, fmt.Errorf("elasticsearch disabled")
+		return nil, ErrESDisabled
 	}
 	if strings.TrimSpace(keyword) == "" {
 		return []string{}, nil
@@ -433,32 +438,27 @@ func buildFilters(filter SearchFilter) []interface{} {
 	return filters
 }
 
+// buildSuggestInputs 汇总标题、标签及其拼音作为联想输入；去掉首尾空白和重复项。
 func buildSuggestInputs(doc VideoDoc) []string {
+	seen := make(map[string]bool, 8)
 	inputs := make([]string, 0, 8)
-	if doc.Title != "" {
-		inputs = append(inputs, doc.Title)
-	}
-	if doc.Tags != "" {
-		for _, t := range strings.Split(doc.Tags, ",") {
-			t = strings.TrimSpace(t)
-			if t != "" {
-				inputs = append(inputs, t)
-			}
+	add := func(input string) {
+		input = strings.TrimSpace(input)
+		if input == "" || seen[input] {
+			return
 		}
+		seen[input] = true
+		inputs = append(inputs, input)
 	}
-	if doc.TitlePinyin != "" {
-		inputs = append(inputs, doc.TitlePinyin)
-		joined := strings.ReplaceAll(doc.TitlePinyin, " ", "")
-		if joined != doc.TitlePinyin {
-			inputs = append(inputs, joined)
-		}
+
+	add(doc.Title)
+	for _, tag := range strings.Split(doc.Tags, ",") {
+		add(tag)
 	}
-	if doc.TagsPinyin != "" {
-		for _, t := range strings.Split(doc.TagsPinyin, " ") {
-			if strings.TrimSpace(t) != "" {
-				inputs = append(inputs, strings.TrimSpace(t))
-			}
-		}
+	add(doc.TitlePinyin)
+	add(strings.ReplaceAll(doc.TitlePinyin, " ", ""))
+	for _, tag := range strings.Split(doc.TagsPinyin, " ") {
+		add(tag)
 	}
 	return inputs
 }
