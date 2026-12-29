@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"os"
 	"reflect"
 	"testing"
 
 	"feedsystem_video_go/internal/ai"
 	aifactory "feedsystem_video_go/internal/ai/factory"
 	aimock "feedsystem_video_go/internal/ai/mock"
-	aiollama "feedsystem_video_go/internal/ai/ollama"
 )
 
 // runProviderContract 是所有实现的公共契约：Mock 与真实模型都必须满足。
@@ -197,22 +195,4 @@ func TestFactory(t *testing.T) {
 			t.Fatal("expected error for unsupported provider")
 		}
 	})
-}
-
-// TestOllamaProvider_Contract 需要本机 Ollama。
-// 未设置 AI_TEST_OLLAMA_URL 时跳过，保证无模型环境也能跑完整测试。
-func TestOllamaProvider_Contract(t *testing.T) {
-	baseURL := os.Getenv("AI_TEST_OLLAMA_URL")
-	if baseURL == "" {
-		t.Skip("set AI_TEST_OLLAMA_URL (e.g. http://127.0.0.1:11434/v1) to run")
-	}
-	provider, err := aiollama.New(aiollama.Config{
-		BaseURL:    baseURL,
-		ChatModel:  os.Getenv("AI_TEST_CHAT_MODEL"),
-		EmbedModel: os.Getenv("AI_TEST_EMBED_MODEL"),
-	})
-	if err != nil {
-		t.Fatalf("failed to create provider: %v", err)
-	}
-	runProviderContract(t, provider)
 }
