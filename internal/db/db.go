@@ -1,21 +1,10 @@
 package db
 
 import (
-	"feedsystem_video_go/internal/account"
-	"feedsystem_video_go/internal/aichat"
-	"feedsystem_video_go/internal/aiprofile"
-	"feedsystem_video_go/internal/comment"
-	"feedsystem_video_go/internal/config"
-	"feedsystem_video_go/internal/game"
-	"feedsystem_video_go/internal/like"
-	"feedsystem_video_go/internal/mall"
-	"feedsystem_video_go/internal/message"
-	"feedsystem_video_go/internal/moderation"
-	"feedsystem_video_go/internal/search"
-	"feedsystem_video_go/internal/social"
-	"feedsystem_video_go/internal/video"
-	"feedsystem_video_go/internal/videoai"
 	"fmt"
+	"time"
+
+	"feedsystem_video_go/internal/config"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -25,39 +14,30 @@ func NewDB(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=True&loc=Local",
 		cfg.User, cfg.Password, cfg.Host, cfg.Port, cfg.DBName)
 
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
+		Logger: newGormLogger(),
+	})
 	if err != nil {
 		return nil, err
 	}
 
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	// 连接池上限按单个实例的承载能力设置；空闲连接和最大存活时间避免长时间运行后连接陈旧
+	sqlDB.SetMaxOpenConns(100)
+	sqlDB.SetMaxIdleConns(10)
+	sqlDB.SetConnMaxLifetime(time.Hour)
+	sqlDB.SetConnMaxIdleTime(10 * time.Minute)
+
 	return db, nil
 }
 
-// AutoMigrate() ：自动迁移数据库表结构
-// 添加了 account.Account 作为需要迁移的模型
-// 方便后续添加表而不冗余main
+// AutoMigrate 按 GORM 模型建表。线上表结构由 migrations/ 里的 goose 迁移管理（见 migrate.go），
+// 这个函数只用于从空库生成基线迁移（go run ./cmd/migrate baseline）和测试库。
 func AutoMigrate(db *gorm.DB) error {
-	return db.AutoMigrate(
-		&account.Account{},
-		&video.Video{},
-		&like.Like{},
-		&comment.Comment{},
-		&social.Follow{},
-		&message.Message{},
-		&search.SearchHistory{},
-		&search.HotSearch{},
-		&mall.Product{},
-		&mall.Order{},
-		&mall.OrderItem{},
-		&game.Game{},
-		&moderation.Report{},
-		&moderation.ModerationRecord{},
-		&videoai.VideoAIMeta{},
-		&aiprofile.BehaviorEvent{},
-		&aiprofile.InterestProfile{},
-		&aichat.ChatConversation{},
-		&aichat.ChatMessage{},
-	)
+	return db.AutoMigrate(Models()...)
 }
 
 func CloseDB(db *gorm.DB) error {

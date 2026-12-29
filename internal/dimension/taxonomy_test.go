@@ -10,15 +10,15 @@ import (
 func TestTaxonomy_MapMatchesLongestKeyword(t *testing.T) {
 	taxonomy := Default()
 	cases := map[string]string{
-		"海边露营":   "seaside",
-		"海边露营攻略": "seaside",
-		"雨林探险":   "forest",
-		"野生动物":   "wildlife",
-		"猫咪日常":   "pets",
-		"科技数码":   "tech",
-		"徒步登山":   "outdoor",
-		"完全无关":   "",
-		"category":  "",
+		"海边露营":     "seaside",
+		"海边露营攻略":   "seaside",
+		"雨林探险":     "forest",
+		"野生动物":     "wildlife",
+		"猫咪日常":     "pets",
+		"科技数码":     "tech",
+		"徒步登山":     "outdoor",
+		"完全无关":     "",
+		"category": "",
 	}
 	for text, want := range cases {
 		if got := taxonomy.Map(text); got != want {
@@ -44,10 +44,10 @@ func TestTaxonomy_MapTextsDeduplicates(t *testing.T) {
 func TestTaxonomy_NormalizeFiltersAndSumsToOne(t *testing.T) {
 	taxonomy := Default()
 	got := taxonomy.Normalize(map[string]float64{
-		"forest": 3,
-		"pets":   1,
-		"other":  5,
-		"bogus":  2,
+		"forest":  3,
+		"pets":    1,
+		"other":   5,
+		"bogus":   2,
 		"seaside": -1,
 	})
 	if len(got) != 2 {

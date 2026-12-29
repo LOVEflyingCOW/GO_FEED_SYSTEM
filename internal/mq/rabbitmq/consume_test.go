@@ -59,9 +59,9 @@ func TestRetryPolicyDefaults(t *testing.T) {
 
 // fakePublisher 记录重投 / 死信投递，并按测试需要失败。
 type fakePublisher struct {
-	failDLQ     bool
-	failRetry   bool
-	published   []amqp091.Publishing
+	failDLQ      bool
+	failRetry    bool
+	published    []amqp091.Publishing
 	destinations []string
 }
 

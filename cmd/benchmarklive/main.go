@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"sort"
 	"sync"
@@ -19,6 +18,7 @@ import (
 	redisclient "feedsystem_video_go/internal/middleware/redis"
 	mqlike "feedsystem_video_go/internal/mq/like"
 	"feedsystem_video_go/internal/mq/rabbitmq"
+	"feedsystem_video_go/internal/pkg/logger"
 	"feedsystem_video_go/internal/social"
 	"feedsystem_video_go/internal/video"
 
@@ -180,7 +180,7 @@ func main() {
 	}
 	cfg, usedDefault, err := config.LoadLocalDev(configPath)
 	if err != nil {
-		log.Fatalf("failed to load config: %v", err)
+		logger.Fatalf("failed to load config: %v", err)
 	}
 	if usedDefault {
 		fmt.Printf("  使用默认配置（%s 未找到）\n", configPath)
@@ -197,7 +197,7 @@ func main() {
 	// 1. 连接 MySQL，关闭 GORM SQL 日志并调大连接池
 	sqlDB, err := db.NewDB(cfg.Database)
 	if err != nil {
-		log.Fatalf("connect mysql failed: %v", err)
+		logger.Fatalf("connect mysql failed: %v", err)
 	}
 	defer db.CloseDB(sqlDB)
 	sqlDB.Logger = gormlogger.Default.LogMode(gormlogger.Silent)
@@ -208,14 +208,14 @@ func main() {
 		underlying.SetConnMaxIdleTime(30 * time.Minute)
 	}
 	if err := db.AutoMigrate(sqlDB); err != nil {
-		log.Fatalf("migrate failed: %v", err)
+		logger.Fatalf("migrate failed: %v", err)
 	}
 	fmt.Println("  [OK] MySQL 已连接并完成迁移（MaxOpen=50 MaxIdle=25 日志=Silent）")
 
 	// 2. 连接 Redis
 	redisClient := redisclient.NewClient(cfg.Redis)
 	if err := redisClient.Ping(ctx); err != nil {
-		log.Fatalf("connect redis failed: %v", err)
+		logger.Fatalf("connect redis failed: %v", err)
 	}
 	defer redisClient.Close()
 	fmt.Println("  [OK] Redis 已连接")
@@ -418,7 +418,7 @@ func seedAccountRows(gormDB *gormDB) {
 		})
 	}
 	if err := gormDB.Create(&rows).Error; err != nil {
-		log.Printf("seed accounts failed: %v", err)
+		logger.Printf("seed accounts failed: %v", err)
 	}
 }
 
@@ -448,7 +448,7 @@ func seedVideoRows(gormDB *gormDB) {
 		})
 	}
 	if err := gormDB.Create(&rows).Error; err != nil {
-		log.Printf("seed videos failed: %v", err)
+		logger.Printf("seed videos failed: %v", err)
 	}
 }
 

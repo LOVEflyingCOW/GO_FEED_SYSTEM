@@ -3,11 +3,11 @@ package worker
 import (
 	"context"
 	"fmt"
-	"log"
 	"time"
 
 	"feedsystem_video_go/internal/aimetrics"
 	mqai "feedsystem_video_go/internal/mq/ai"
+	"feedsystem_video_go/internal/pkg/logger"
 )
 
 // MaxAnalyzeAttempts 控制单条消息的最大尝试次数（含首次）。
@@ -56,17 +56,17 @@ func (w *AIAnalyzeWorker) SetMetrics(metrics aimetrics.Recorder) {
 }
 
 func (w *AIAnalyzeWorker) Run(ctx context.Context) {
-	log.Println("[AIAnalyzeWorker] starting...")
+	logger.Println("[AIAnalyzeWorker] starting...")
 
 	if err := w.mq.Consume(ctx, func(message mqai.AnalyzeMessage) error {
 		return w.handle(ctx, message)
 	}); err != nil {
-		log.Printf("[AIAnalyzeWorker] error starting consumer: %v", err)
+		logger.Printf("[AIAnalyzeWorker] error starting consumer: %v", err)
 		return
 	}
 
 	<-ctx.Done()
-	log.Println("[AIAnalyzeWorker] stopped")
+	logger.Println("[AIAnalyzeWorker] stopped")
 }
 
 // handle 统一处理成功、失败、重试与 panic；正常情况下返回 nil 让消息被 ack。
@@ -78,7 +78,7 @@ func (w *AIAnalyzeWorker) handle(ctx context.Context, message mqai.AnalyzeMessag
 		if recovered := recover(); recovered != nil {
 			w.incr(aimetrics.MetricAIAnalyzePanic, 1)
 			err = fmt.Errorf("panic: %v", recovered)
-			log.Printf("[AIAnalyzeWorker] video=%d panic recovered: %v", message.VideoID, err)
+			logger.Printf("[AIAnalyzeWorker] video=%d panic recovered: %v", message.VideoID, err)
 			w.fail(ctx, message, err)
 			err = nil
 		}
@@ -92,7 +92,7 @@ func (w *AIAnalyzeWorker) handle(ctx context.Context, message mqai.AnalyzeMessag
 		if ctx.Err() != nil {
 			return err
 		}
-		log.Printf("[AIAnalyzeWorker] video=%d attempt=%d failed: %v", message.VideoID, message.Attempt, err)
+		logger.Printf("[AIAnalyzeWorker] video=%d attempt=%d failed: %v", message.VideoID, message.Attempt, err)
 		w.fail(ctx, message, err)
 		return nil
 	}
@@ -116,7 +116,7 @@ func (w *AIAnalyzeWorker) fail(ctx context.Context, message mqai.AnalyzeMessage,
 	}
 	next := message.Attempt + 1
 	if err := w.mq.PublishAnalyze(message.VideoID, next); err != nil {
-		log.Printf("[AIAnalyzeWorker] failed to schedule retry for video %d: %v", message.VideoID, err)
+		logger.Printf("[AIAnalyzeWorker] failed to schedule retry for video %d: %v", message.VideoID, err)
 		w.deadLetter(ctx, message, fmt.Sprintf("retry publish failed: %v", err))
 	}
 }
@@ -124,7 +124,7 @@ func (w *AIAnalyzeWorker) fail(ctx context.Context, message mqai.AnalyzeMessage,
 func (w *AIAnalyzeWorker) deadLetter(ctx context.Context, message mqai.AnalyzeMessage, reason string) {
 	w.incr(aimetrics.MetricAIAnalyzeDLQ, 1)
 	if err := w.mq.PublishDeadLetter(message, reason); err != nil {
-		log.Printf("[AIAnalyzeWorker] failed to publish dead letter for video %d: %v", message.VideoID, err)
+		logger.Printf("[AIAnalyzeWorker] failed to publish dead letter for video %d: %v", message.VideoID, err)
 	}
 }
 

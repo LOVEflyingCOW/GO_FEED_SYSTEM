@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"feedsystem_video_go/internal/ai"
-	"feedsystem_video_go/internal/ai/factory"
-	"feedsystem_video_go/internal/ai/mock"
-	"feedsystem_video_go/internal/ai/ollama"
+	aifactory "feedsystem_video_go/internal/ai/factory"
+	aimock "feedsystem_video_go/internal/ai/mock"
+	aiollama "feedsystem_video_go/internal/ai/ollama"
 )
 
 // runProviderContract 是所有实现的公共契约：Mock 与真实模型都必须满足。

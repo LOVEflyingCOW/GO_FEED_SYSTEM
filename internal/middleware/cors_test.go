@@ -128,9 +128,9 @@ func TestSecureHeaders(t *testing.T) {
 	w := httptest.NewRecorder()
 	newRouter().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
 	want := map[string]string{
-		"X-Content-Type-Options": "nosniff",
-		"X-Frame-Options":        "DENY",
-		"Referrer-Policy":        "no-referrer",
+		"X-Content-Type-Options":  "nosniff",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
 		"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
 	}
 	for k, v := range want {

@@ -86,8 +86,8 @@ func TestCheckContent_Rewinds(t *testing.T) {
 // 所以视频只挡明显不是视频的类型，认不出的交给 ffprobe。
 func TestCheckContent_Videos(t *testing.T) {
 	mp4, _ := hex.DecodeString("000000206674797069736f6d0000020069736f6d69736f32617663316d70343100") // ffmpeg 生成的 MP4 文件头
-	mov, _ := hex.DecodeString("00000014667479707174202000000200717420200000000877769646500")     // QuickTime
-	webm, _ := hex.DecodeString("1a45dfa39f4286810142f7810142f281")                                 // EBRL（webm / mkv）
+	mov, _ := hex.DecodeString("00000014667479707174202000000200717420200000000877769646500")        // QuickTime
+	webm, _ := hex.DecodeString("1a45dfa39f4286810142f7810142f281")                                  // EBRL（webm / mkv）
 	avi := append([]byte("RIFF\x10\x00\x00\x00AVI LIST"), make([]byte, 16)...)
 
 	for _, tc := range []struct {

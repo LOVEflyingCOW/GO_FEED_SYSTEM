@@ -68,10 +68,10 @@ func TestHandler_MediaOnlyOutsideGames(t *testing.T) {
 	h := newHandler(t)
 
 	cases := []struct {
-		target        string
-		wantStatus    int
-		wantType      string
-		wantCache     string
+		target     string
+		wantStatus int
+		wantType   string
+		wantCache  string
 	}{
 		{"/uploads/1_1700000000000000000_1.mp4", http.StatusOK, "video/mp4", "public, max-age=31536000, immutable"},
 		{"/uploads/1_1700000000000000000_cover.jpg", http.StatusOK, "image/jpeg", "public, max-age=31536000, immutable"},

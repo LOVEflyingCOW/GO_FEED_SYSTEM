@@ -3,10 +3,10 @@ package videoai
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"strings"
 
 	"feedsystem_video_go/internal/ai"
+	"feedsystem_video_go/internal/pkg/logger"
 	"feedsystem_video_go/internal/videoai/vectorindex"
 )
 
@@ -102,12 +102,12 @@ func (m *EmbeddingMaintainer) Rebuild(ctx context.Context, limit int) (ReembedRe
 		}
 		vectors, err := m.provider.Embed(ctx, texts)
 		if err != nil {
-			log.Printf("[VideoAI] re-embed video %d failed: %v", meta.VideoID, err)
+			logger.Printf("[VideoAI] re-embed video %d failed: %v", meta.VideoID, err)
 			result.Failed++
 			continue
 		}
 		if len(vectors) != len(texts) || len(vectors[0]) == 0 {
-			log.Printf("[VideoAI] re-embed video %d size mismatch: got %d want %d", meta.VideoID, len(vectors), len(texts))
+			logger.Printf("[VideoAI] re-embed video %d size mismatch: got %d want %d", meta.VideoID, len(vectors), len(texts))
 			result.Failed++
 			continue
 		}
@@ -118,17 +118,17 @@ func (m *EmbeddingMaintainer) Rebuild(ctx context.Context, limit int) (ReembedRe
 			continue
 		}
 		if err := m.repo.UpdateEmbedding(ctx, meta.VideoID, string(encoded), m.model, len(vectors[0])); err != nil {
-			log.Printf("[VideoAI] update embedding for video %d failed: %v", meta.VideoID, err)
+			logger.Printf("[VideoAI] update embedding for video %d failed: %v", meta.VideoID, err)
 			result.Failed++
 			continue
 		}
 		// 索引是派生数据：写失败只影响本次召回，向量已落库，下次 Reload 可补
 		if segmented, ok := m.index.(vectorindex.SegmentIndex); ok {
 			if err := segmented.UpsertSegments(ctx, meta.VideoID, vectors); err != nil {
-				log.Printf("[VideoAI] index rebuilt segments for video %d failed: %v", meta.VideoID, err)
+				logger.Printf("[VideoAI] index rebuilt segments for video %d failed: %v", meta.VideoID, err)
 			}
 		} else if err := m.index.Upsert(ctx, meta.VideoID, vectors[0]); err != nil {
-			log.Printf("[VideoAI] index rebuilt vector for video %d failed: %v", meta.VideoID, err)
+			logger.Printf("[VideoAI] index rebuilt vector for video %d failed: %v", meta.VideoID, err)
 		}
 		result.Updated++
 	}

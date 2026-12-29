@@ -167,7 +167,7 @@ func (m *memoryCache) Set(_ context.Context, key string, value interface{}, _ ti
 	return nil
 }
 
-func (m *memoryCache) ZAdd(context.Context, string, ...interface{}) error         { return nil }
+func (m *memoryCache) ZAdd(context.Context, string, ...interface{}) error { return nil }
 func (m *memoryCache) ZRevRange(context.Context, string, int64, int64) ([]string, error) {
 	return nil, nil
 }

@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"feedsystem_video_go/internal/ai"
-	"feedsystem_video_go/internal/ai/mock"
-	"feedsystem_video_go/internal/ai/ollama"
+	aimock "feedsystem_video_go/internal/ai/mock"
+	aiollama "feedsystem_video_go/internal/ai/ollama"
 )
 
 // Build 返回可用的 Provider；AI 关闭时返回 ai.ErrDisabled。

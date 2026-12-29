@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"sync"
 	"time"
 
 	"github.com/rabbitmq/amqp091-go"
 
 	"feedsystem_video_go/internal/config"
+	"feedsystem_video_go/internal/pkg/logger"
 )
 
 type Client struct {
@@ -208,7 +208,7 @@ func (c *Client) Close() error {
 
 	if c.channel != nil {
 		if err := c.channel.Close(); err != nil {
-			log.Printf("warning: failed to close channel: %v", err)
+			logger.Printf("warning: failed to close channel: %v", err)
 		}
 	}
 	if c.conn != nil {
@@ -278,15 +278,15 @@ func (c *Client) ConsumeDelivery(ctx context.Context, queue, consumer string, au
 
 	for {
 		if err := ctx.Err(); err != nil {
-			log.Printf("consumer stopped for queue %s: %v", queue, err)
+			logger.Printf("consumer stopped for queue %s: %v", queue, err)
 			return
 		}
 
 		msgs, err := c.Consume(queue, consumer, autoAck, exclusive, noLocal, noWait, args)
 		if err != nil {
-			log.Printf("failed to consume queue %s: %v, reconnecting...", queue, err)
+			logger.Printf("failed to consume queue %s: %v, reconnecting...", queue, err)
 			if rerr := c.Reconnect(); rerr != nil {
-				log.Printf("failed to reconnect rabbitmq: %v", rerr)
+				logger.Printf("failed to reconnect rabbitmq: %v", rerr)
 			}
 			if !WaitCtx(ctx, reconnectDelay) {
 				return
@@ -307,19 +307,19 @@ func (c *Client) ConsumeDelivery(ctx context.Context, queue, consumer string, au
 					switch handler(d) {
 					case DeliveryAck:
 						if err := d.Ack(false); err != nil {
-							log.Printf("failed to ack message: %v", err)
+							logger.Printf("failed to ack message: %v", err)
 						}
 					case DeliveryRequeue:
 						if err := d.Nack(false, true); err != nil {
-							log.Printf("failed to nack message: %v", err)
+							logger.Printf("failed to nack message: %v", err)
 						}
 					case DeliveryDrop:
 						if err := d.Nack(false, false); err != nil {
-							log.Printf("failed to nack message: %v", err)
+							logger.Printf("failed to nack message: %v", err)
 						}
 					default:
 						if err := d.Nack(false, false); err != nil {
-							log.Printf("failed to nack message: %v", err)
+							logger.Printf("failed to nack message: %v", err)
 						}
 					}
 				}
@@ -327,13 +327,13 @@ func (c *Client) ConsumeDelivery(ctx context.Context, queue, consumer string, au
 		}()
 
 		if ctx.Err() != nil {
-			log.Printf("consumer stopped for queue %s: %v", queue, ctx.Err())
+			logger.Printf("consumer stopped for queue %s: %v", queue, ctx.Err())
 			return
 		}
 
-		log.Printf("consume channel closed for queue %s, reconnecting...", queue)
+		logger.Printf("consume channel closed for queue %s, reconnecting...", queue)
 		if rerr := c.Reconnect(); rerr != nil {
-			log.Printf("failed to reconnect rabbitmq: %v", rerr)
+			logger.Printf("failed to reconnect rabbitmq: %v", rerr)
 		}
 		if !WaitCtx(ctx, reconnectDelay) {
 			return

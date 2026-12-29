@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"regexp"
 	"strconv"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"feedsystem_video_go/internal/ai"
 	"feedsystem_video_go/internal/middleware"
+	"feedsystem_video_go/internal/pkg/logger"
 	"feedsystem_video_go/internal/video"
 	"feedsystem_video_go/internal/videoai"
 )
@@ -147,7 +147,7 @@ func (s *Service) Stream(ctx context.Context, req Request, emit EmitFunc) error 
 	// --- 会话解析 ---
 	conv, err := s.resolveConversation(ctx, req.AccountID, req.ConversationID, question)
 	if err != nil {
-		log.Printf("[AIChat] resolve conversation failed: %v", err)
+		logger.Printf("[AIChat] resolve conversation failed: %v", err)
 	}
 
 	convID := uint(0)
@@ -207,7 +207,7 @@ func (s *Service) Stream(ctx context.Context, req Request, emit EmitFunc) error 
 	// --- 加载近期历史，拼成 answer prompt 的 messages ---
 	promptMessages, err := s.buildAnswerMessages(ctx, conv, question, cards, intent)
 	if err != nil {
-		log.Printf("[AIChat] load history failed: %v", err)
+		logger.Printf("[AIChat] load history failed: %v", err)
 	}
 
 	// --- 持久化用户消息（conv 解析成功时） ---
@@ -249,7 +249,7 @@ func (s *Service) Stream(ctx context.Context, req Request, emit EmitFunc) error 
 		if started || ctx.Err() != nil {
 			return err
 		}
-		log.Printf("[AIChat] answer generation failed, fallback to cards: %v", err)
+		logger.Printf("[AIChat] answer generation failed, fallback to cards: %v", err)
 		if emitErr := emit("delta", map[string]string{"text": degradedAnswer}); emitErr != nil {
 			return emitErr
 		}
@@ -275,7 +275,7 @@ func (s *Service) Stream(ctx context.Context, req Request, emit EmitFunc) error 
 		}
 	}
 	if dropped := filter.Dropped(); dropped > 0 {
-		log.Printf("[AIChat] dropped %d out-of-set citations, question=%q", dropped, question)
+		logger.Printf("[AIChat] dropped %d out-of-set citations, question=%q", dropped, question)
 	}
 
 	// --- 持久化 assistant 消息 ---
@@ -295,7 +295,7 @@ func (s *Service) Stream(ctx context.Context, req Request, emit EmitFunc) error 
 	if len(cards) > 0 {
 		coverage = float64(cited) / float64(len(cards))
 	}
-	log.Printf("[AIChat] citation coverage=%.2f cited=%d candidates=%d dropped=%d trace=%s",
+	logger.Printf("[AIChat] citation coverage=%.2f cited=%d candidates=%d dropped=%d trace=%s",
 		coverage, cited, len(cards), filter.Dropped(), middleware.TraceFromContext(ctx))
 
 	return emit("done", map[string]any{
@@ -395,7 +395,7 @@ func (s *Service) rewrite(ctx context.Context, question string) (string, bool) {
 		TaskData:    map[string]any{"question": question},
 	})
 	if err != nil {
-		log.Printf("[AIChat] rewrite failed, fallback to original question: %v", err)
+		logger.Printf("[AIChat] rewrite failed, fallback to original question: %v", err)
 		return question, true
 	}
 
@@ -412,7 +412,7 @@ func (s *Service) recall(ctx context.Context, keyword string, limit int) []uint 
 	}
 	ids, err := s.searcher.Search(ctx, keyword, limit)
 	if err != nil {
-		log.Printf("[AIChat] recall failed: %v", err)
+		logger.Printf("[AIChat] recall failed: %v", err)
 		return nil
 	}
 	return ids
@@ -427,7 +427,7 @@ func (s *Service) buildCards(ctx context.Context, ids []uint) []Card {
 
 	videos, err := s.videos.FindByIDs(ctx, ids)
 	if err != nil {
-		log.Printf("[AIChat] load videos failed: %v", err)
+		logger.Printf("[AIChat] load videos failed: %v", err)
 		return cards
 	}
 
@@ -463,7 +463,7 @@ func (s *Service) loadMeta(ctx context.Context, ids []uint) (map[uint]string, ma
 	}
 	metas, err := s.metas.FindByVideoIDs(ctx, ids)
 	if err != nil {
-		log.Printf("[AIChat] load ai meta failed: %v", err)
+		logger.Printf("[AIChat] load ai meta failed: %v", err)
 		return nil, nil
 	}
 

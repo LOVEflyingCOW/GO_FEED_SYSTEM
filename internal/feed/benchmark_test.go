@@ -169,6 +169,7 @@ func (r *benchmarkVideoRepo) UpdateVideo(ctx context.Context, id uint, updates m
 	return nil
 }
 func (r *benchmarkVideoRepo) IncreaseViewCount(ctx context.Context, videoID uint) error { return nil }
+
 type benchmarkAccountRepo struct {
 	mu       sync.RWMutex
 	accounts map[uint]*account.Account

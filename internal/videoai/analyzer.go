@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"feedsystem_video_go/internal/ai"
 	"feedsystem_video_go/internal/moderation"
+	"feedsystem_video_go/internal/pkg/logger"
 	"feedsystem_video_go/internal/video"
 	"feedsystem_video_go/internal/videoai/vectorindex"
 )
@@ -180,7 +180,7 @@ func (a *Analyzer) Analyze(ctx context.Context, videoID uint) error {
 	var embedVectors [][]float32
 	if len(texts) > 0 {
 		if vectors, err := a.provider.Embed(ctx, texts); err != nil {
-			log.Printf("[VideoAI] failed to embed video %d: %v", videoID, err)
+			logger.Printf("[VideoAI] failed to embed video %d: %v", videoID, err)
 		} else if len(vectors) > 0 && len(vectors[0]) > 0 {
 			embedVectors = vectors
 			if encoded, err := json.Marshal(vectors[0]); err == nil {
@@ -205,7 +205,7 @@ func (a *Analyzer) Analyze(ctx context.Context, videoID uint) error {
 		}
 		hotScore := float64(item.ViewCount + item.LikeCount*2 + item.CommentCount*5)
 		if err := a.dimension.IndexVideo(ctx, videoID, dimTags, output.Summary, output.QualityScore, hotScore, item.CreatedAt); err != nil {
-			log.Printf("[VideoAI] failed to index dimension pool for video %d: %v", videoID, err)
+			logger.Printf("[VideoAI] failed to index dimension pool for video %d: %v", videoID, err)
 		}
 	}
 
@@ -213,19 +213,19 @@ func (a *Analyzer) Analyze(ctx context.Context, videoID uint) error {
 	if a.vectorIndex != nil && meta.Embedding != "" {
 		if segmented, ok := a.vectorIndex.(vectorindex.SegmentIndex); ok && len(embedVectors) > 0 {
 			if err := segmented.UpsertSegments(ctx, videoID, embedVectors); err != nil {
-				log.Printf("[VideoAI] failed to index segments for video %d: %v", videoID, err)
+				logger.Printf("[VideoAI] failed to index segments for video %d: %v", videoID, err)
 			}
 		} else if vector, err := DecodeEmbedding(meta.Embedding); err != nil {
-			log.Printf("[VideoAI] failed to decode embedding for video %d: %v", videoID, err)
+			logger.Printf("[VideoAI] failed to decode embedding for video %d: %v", videoID, err)
 		} else if err := a.vectorIndex.Upsert(ctx, videoID, vector); err != nil {
-			log.Printf("[VideoAI] failed to index embedding for video %d: %v", videoID, err)
+			logger.Printf("[VideoAI] failed to index embedding for video %d: %v", videoID, err)
 		}
 	}
 
 	// 同步是派生动作：失败只影响标签检索，不回滚已落库的分析结果
 	if a.syncer != nil {
 		if err := a.syncer.SyncTags(ctx, videoID, output.Tags); err != nil {
-			log.Printf("[VideoAI] failed to sync ai tags for video %d: %v", videoID, err)
+			logger.Printf("[VideoAI] failed to sync ai tags for video %d: %v", videoID, err)
 		}
 	}
 
@@ -309,14 +309,14 @@ func (a *Analyzer) coverImages(item *video.Video) []ai.ImageInput {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() == 0 || info.Size() > a.maxImageBytes {
 		if err != nil {
-			log.Printf("[VideoAI] cover not readable for video %d: %v", item.ID, err)
+			logger.Printf("[VideoAI] cover not readable for video %d: %v", item.ID, err)
 		}
 		return nil
 	}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		log.Printf("[VideoAI] failed to read cover for video %d: %v", item.ID, err)
+		logger.Printf("[VideoAI] failed to read cover for video %d: %v", item.ID, err)
 		return nil
 	}
 
@@ -347,7 +347,7 @@ func (a *Analyzer) keyframeImages(ctx context.Context, item *video.Video, limit 
 
 	frames, err := a.frames.Extract(ctx, item.ID, item.VideoPath, item.Duration)
 	if err != nil {
-		log.Printf("[VideoAI] failed to extract keyframes for video %d: %v", item.ID, err)
+		logger.Printf("[VideoAI] failed to extract keyframes for video %d: %v", item.ID, err)
 	}
 	if len(frames) > limit {
 		frames = frames[:limit]
@@ -358,7 +358,7 @@ func (a *Analyzer) keyframeImages(ctx context.Context, item *video.Video, limit 
 	for _, frame := range frames {
 		data, err := readImageFile(frame.Path, a.maxImageBytes)
 		if err != nil {
-			log.Printf("[VideoAI] failed to read keyframe %s: %v", frame.Path, err)
+			logger.Printf("[VideoAI] failed to read keyframe %s: %v", frame.Path, err)
 			continue
 		}
 		images = append(images, ai.ImageInput{

@@ -3,9 +3,9 @@ package mqai
 import (
 	"context"
 	"encoding/json"
-	"log"
 
 	"feedsystem_video_go/internal/mq/rabbitmq"
+	"feedsystem_video_go/internal/pkg/logger"
 )
 
 const Exchange = "ai_exchange"
@@ -61,11 +61,11 @@ func (mq *AIAnalyzeMQ) Consume(ctx context.Context, handler func(AnalyzeMessage)
 	go mq.client.ConsumeLoop(ctx, AnalyzeQueue, "", false, false, false, false, nil, func(body []byte) rabbitmq.DeliveryResult {
 		var message AnalyzeMessage
 		if err := json.Unmarshal(body, &message); err != nil {
-			log.Printf("[VideoAI] failed to unmarshal analyze message: %v", err)
+			logger.Printf("[VideoAI] failed to unmarshal analyze message: %v", err)
 			return rabbitmq.DeliveryDrop
 		}
 		if err := handler(message); err != nil {
-			log.Printf("[VideoAI] failed to handle analyze message: %v", err)
+			logger.Printf("[VideoAI] failed to handle analyze message: %v", err)
 			return rabbitmq.DeliveryRequeue
 		}
 		return rabbitmq.DeliveryAck
@@ -78,7 +78,7 @@ func (mq *AIAnalyzeMQ) Consume(ctx context.Context, handler func(AnalyzeMessage)
 func (mq *AIAnalyzeMQ) DeadLetterDepth() int {
 	depth, err := mq.client.QueueDepth(DeadLetterQueue)
 	if err != nil {
-		log.Printf("[AIAnalyzeMQ] failed to get dead letter depth: %v", err)
+		logger.Printf("[AIAnalyzeMQ] failed to get dead letter depth: %v", err)
 		return 0
 	}
 	return depth

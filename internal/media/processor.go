@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"math"
 	"os"
 	"os/exec"
@@ -14,6 +13,7 @@ import (
 	"strings"
 
 	"feedsystem_video_go/internal/config"
+	"feedsystem_video_go/internal/pkg/logger"
 )
 
 // ProcessTask 描述一次待处理的视频媒体任务
@@ -66,7 +66,7 @@ func (p *FFmpegProcessor) Process(ctx context.Context, task ProcessTask) error {
 	defer func() {
 		if r := recover(); r != nil {
 			err := fmt.Errorf("media process panic: %v", r)
-			log.Printf("[media] %v", err)
+			logger.Printf("[media] %v", err)
 			p.updateState(ctx, task.VideoID, "failed")
 		}
 	}()
@@ -138,7 +138,7 @@ func (p *FFmpegProcessor) process(ctx context.Context, task ProcessTask) error {
 		return fmt.Errorf("update video media fields: %w", err)
 	}
 
-	log.Printf("[media] video %d processed: hls=%s dash=%s horizontal=%s", task.VideoID, hlsURL, dashURL, horizontal)
+	logger.Printf("[media] video %d processed: hls=%s dash=%s horizontal=%s", task.VideoID, hlsURL, dashURL, horizontal)
 	return nil
 }
 

@@ -3,18 +3,18 @@ package video
 import (
 	"context"
 	"errors"
+	"fmt"
+	"mime/multipart"
+	"strings"
+	"time"
+	"unicode/utf8"
+
 	"feedsystem_video_go/internal/account"
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/media"
 	"feedsystem_video_go/internal/moderation"
 	"feedsystem_video_go/internal/pkg/logger"
 	"feedsystem_video_go/internal/search"
-	"fmt"
-	"log"
-	"mime/multipart"
-	"strings"
-	"time"
-	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -227,7 +227,7 @@ func (vs *VideoService) UploadVideo(
 			CreatedAt:   time.Now(),
 		}
 		if err := vs.searchIndexer.IndexVideo(context.Background(), doc); err != nil {
-			log.Printf("[WARN] [VideoService] failed to index video to search engine: %v", err)
+			logger.Printf("[WARN] [VideoService] failed to index video to search engine: %v", err)
 		}
 	}()
 
@@ -244,7 +244,7 @@ func (vs *VideoService) UploadVideo(
 			Tags:        resp.Tags,
 		}
 		if err := vs.mediaProcessor.Process(context.Background(), task); err != nil {
-			log.Printf("[WARN] [VideoService] failed to process media: %v", err)
+			logger.Printf("[WARN] [VideoService] failed to process media: %v", err)
 		}
 	}()
 
@@ -264,7 +264,7 @@ func (vs *VideoService) UploadVideo(
 			return
 		}
 		if err := vs.contentAnalyzer.Submit(context.Background(), resp.VideoID); err != nil {
-			log.Printf("[WARN] [VideoService] failed to submit ai analysis for video %d: %v", resp.VideoID, err)
+			logger.Printf("[WARN] [VideoService] failed to submit ai analysis for video %d: %v", resp.VideoID, err)
 		}
 	}()
 
@@ -467,7 +467,7 @@ func (vs *VideoService) ReportView(ctx context.Context, videoID, accountID uint,
 	if vs.viewDeduper != nil {
 		first, err := vs.viewDeduper.FirstSeen(ctx, viewKey(videoID, accountID, clientIP), ViewCountWindow)
 		if err != nil {
-			log.Printf("[WARN] [VideoService] view dedupe unavailable, counting anyway: %v", err)
+			logger.Printf("[WARN] [VideoService] view dedupe unavailable, counting anyway: %v", err)
 		} else if !first {
 			return false, nil
 		}
@@ -479,7 +479,7 @@ func (vs *VideoService) ReportView(ctx context.Context, videoID, accountID uint,
 
 	if vs.popularityPublisher != nil {
 		if err := vs.popularityPublisher.PublishView(videoID, accountID); err != nil {
-			log.Printf("[WARN] [VideoService] failed to publish view popularity: %v", err)
+			logger.Printf("[WARN] [VideoService] failed to publish view popularity: %v", err)
 		}
 	}
 	return true, nil
@@ -513,12 +513,12 @@ func (vs *VideoService) DeleteVideo(ctx context.Context, videoID, accountID uint
 	go func() {
 		if vs.searchIndexer != nil {
 			if err := vs.searchIndexer.DeleteVideo(context.Background(), videoID); err != nil {
-				log.Printf("[WARN] [VideoService] failed to delete video from search engine: %v", err)
+				logger.Printf("[WARN] [VideoService] failed to delete video from search engine: %v", err)
 			}
 		}
 		if vs.vectorRemover != nil {
 			if err := vs.vectorRemover.Delete(context.Background(), videoID); err != nil {
-				log.Printf("[WARN] [VideoService] failed to remove video from vector index: %v", err)
+				logger.Printf("[WARN] [VideoService] failed to remove video from vector index: %v", err)
 			}
 		}
 	}()

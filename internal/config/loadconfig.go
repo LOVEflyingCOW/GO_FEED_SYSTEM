@@ -93,6 +93,10 @@ type ModelPriceConfig struct {
 
 type ServerConfig struct {
 	Port int `mapstructure:"port"`
+	// MetricsPort 是指标与探针的独立端口（默认 9090），不对外暴露，只给采集器和编排系统用。
+	MetricsPort int `mapstructure:"metrics_port"`
+	// ShutdownTimeout 是收到退出信号后等待在途请求的时间（秒）。
+	ShutdownTimeout int `mapstructure:"shutdown_timeout"`
 }
 
 type DatabaseConfig struct {
@@ -101,6 +105,9 @@ type DatabaseConfig struct {
 	User     string `mapstructure:"user"`
 	Password string `mapstructure:"password"`
 	DBName   string `mapstructure:"dbname"`
+	// AutoMigrate 为 true 时服务启动前执行数据库迁移。生产环境建议关掉，改为部署时单独跑
+	// `go run ./cmd/migrate up`，避免多实例同时启动时抢迁移。
+	AutoMigrate bool `mapstructure:"auto_migrate"`
 }
 
 type RedisConfig struct {
@@ -188,6 +195,9 @@ func LoadLocalDev(filename string) (Config, bool, error) {
 	v.SetDefault("database.user", defaults.Database.User)
 	v.SetDefault("database.password", defaults.Database.Password)
 	v.SetDefault("database.dbname", defaults.Database.DBName)
+	v.SetDefault("database.auto_migrate", defaults.Database.AutoMigrate)
+	v.SetDefault("server.metrics_port", defaults.Server.MetricsPort)
+	v.SetDefault("server.shutdown_timeout", defaults.Server.ShutdownTimeout)
 	v.SetDefault("redis.host", defaults.Redis.Host)
 	v.SetDefault("redis.port", defaults.Redis.Port)
 	v.SetDefault("redis.password", defaults.Redis.Password)
@@ -266,14 +276,17 @@ func isConfigNotFound(err error) bool {
 func DefaultLocalConfig() Config {
 	return Config{
 		Server: ServerConfig{
-			Port: 8081,
+			Port:            8081,
+			MetricsPort:     9090,
+			ShutdownTimeout: 15,
 		},
 		Database: DatabaseConfig{
-			Host:     "localhost",
-			Port:     3306,
-			User:     "root",
-			Password: "",
-			DBName:   "feedsystem",
+			Host:        "localhost",
+			Port:        3306,
+			User:        "root",
+			Password:    "",
+			DBName:      "feedsystem",
+			AutoMigrate: true,
 		},
 		Redis: RedisConfig{
 			Host: "localhost",

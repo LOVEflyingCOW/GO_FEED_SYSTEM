@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"mime/multipart"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/pkg/filecheck"
+	"feedsystem_video_go/internal/pkg/logger"
 
 	ffmpeg "github.com/u2takey/ffmpeg-go"
 )
@@ -70,7 +70,7 @@ func (us *UploadService) UploadVideo(ctx context.Context, accountID uint, userna
 	// 获取视频时长
 	duration, err := us.getVideoDuration(videoPath)
 	if err != nil {
-		log.Printf("warning: failed to get duration: %v", err)
+		logger.Printf("warning: failed to get duration: %v", err)
 		duration = 0
 	}
 

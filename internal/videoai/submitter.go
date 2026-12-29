@@ -3,8 +3,9 @@ package videoai
 import (
 	"context"
 	"errors"
-	"log"
 	"sync"
+
+	"feedsystem_video_go/internal/pkg/logger"
 )
 
 // Publisher 由 MQ 实现；Submitter 不感知 RabbitMQ 的存在。
@@ -43,7 +44,7 @@ func (s *Submitter) Submit(ctx context.Context, videoID uint) error {
 		if err := publisher.PublishAnalyze(videoID, 0); err == nil {
 			return nil
 		} else {
-			log.Printf("[VideoAI] failed to publish analyze task for video %d: %v", videoID, err)
+			logger.Printf("[VideoAI] failed to publish analyze task for video %d: %v", videoID, err)
 		}
 	}
 

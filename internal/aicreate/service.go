@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"feedsystem_video_go/internal/ai"
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/comment"
+	"feedsystem_video_go/internal/pkg/logger"
 	"feedsystem_video_go/internal/video"
 	"feedsystem_video_go/internal/videoai"
 
@@ -223,7 +223,7 @@ func (s *Service) SuggestCommentReply(ctx context.Context, accountID, commentID 
 	tone := "neutral"
 	if err := json.Unmarshal([]byte(extractJSON(response.Text)), &payload); err != nil {
 		// 模型没按 JSON 输出时退化为纯文本，仍然可用
-		log.Printf("[AICreate] reply json invalid, fallback to plain text: %v", err)
+		logger.Printf("[AICreate] reply json invalid, fallback to plain text: %v", err)
 		reply = sanitizeText(response.Text, maxReplyRunes)
 	} else {
 		reply = sanitizeText(payload.Reply, maxReplyRunes)
@@ -271,7 +271,7 @@ func (s *Service) generateDraft(ctx context.Context, seed DraftInput, summary st
 		Tags        []string `json:"tags"`
 	}
 	if err := json.Unmarshal([]byte(extractJSON(response.Text)), &payload); err != nil {
-		log.Printf("[AICreate] draft json invalid: %v", err)
+		logger.Printf("[AICreate] draft json invalid: %v", err)
 		return nil, ErrInvalidDraft
 	}
 
@@ -312,7 +312,7 @@ func (s *Service) videoSummary(ctx context.Context, videoID uint) string {
 	meta, err := s.metas.FindByVideoID(ctx, videoID)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			log.Printf("[AICreate] load ai meta failed: %v", err)
+			logger.Printf("[AICreate] load ai meta failed: %v", err)
 		}
 		return ""
 	}

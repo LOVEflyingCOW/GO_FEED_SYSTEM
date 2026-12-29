@@ -3,13 +3,13 @@ package videoai
 import (
 	"context"
 	"errors"
-	"log"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"feedsystem_video_go/internal/ai"
+	"feedsystem_video_go/internal/pkg/logger"
 	"feedsystem_video_go/internal/search"
 	"feedsystem_video_go/internal/videoai/vectorindex"
 )
@@ -176,14 +176,14 @@ func (h *HybridSearcher) keywordRecall(ctx context.Context, keyword string, limi
 		}
 		ids, err := filtered.SearchVideosWithFilter(ctx, keyword, limit, 0, filter)
 		if err != nil {
-			log.Printf("[VideoAI] hybrid filtered keyword recall failed: %v", err)
+			logger.Printf("[VideoAI] hybrid filtered keyword recall failed: %v", err)
 			return nil, err
 		}
 		return ids, nil
 	}
 	ids, err := h.keywords.SearchVideos(ctx, keyword, limit, 0)
 	if err != nil {
-		log.Printf("[VideoAI] hybrid keyword recall failed: %v", err)
+		logger.Printf("[VideoAI] hybrid keyword recall failed: %v", err)
 		return nil, nil
 	}
 	return ids, nil
@@ -196,7 +196,7 @@ func (h *HybridSearcher) vectorRecall(ctx context.Context, keyword string, limit
 
 	embeddings, err := h.provider.Embed(ctx, []string{keyword})
 	if err != nil {
-		log.Printf("[VideoAI] hybrid embed failed: %v", err)
+		logger.Printf("[VideoAI] hybrid embed failed: %v", err)
 		return nil
 	}
 	if len(embeddings) == 0 || len(embeddings[0]) == 0 {
@@ -205,7 +205,7 @@ func (h *HybridSearcher) vectorRecall(ctx context.Context, keyword string, limit
 
 	matches, err := h.vectors.Search(ctx, embeddings[0], limit)
 	if err != nil {
-		log.Printf("[VideoAI] hybrid vector search failed: %v", err)
+		logger.Printf("[VideoAI] hybrid vector search failed: %v", err)
 		return nil
 	}
 

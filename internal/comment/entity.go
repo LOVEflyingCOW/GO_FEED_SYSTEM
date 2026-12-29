@@ -15,9 +15,9 @@ type Comment struct {
 
 // CreateCommentRequest 创建评论请求结构
 type CreateCommentRequest struct {
-	VideoID uint   `json:"video_id"`                          // 评论目标视频ID
+	VideoID uint   `json:"video_id"`                           // 评论目标视频ID
 	Content string `json:"content" binding:"required,max=500"` // 评论内容
-	ReplyTo uint   `json:"reply_to,omitempty"`                // 回复的目标评论ID，可选
+	ReplyTo uint   `json:"reply_to,omitempty"`                 // 回复的目标评论ID，可选
 }
 
 // CreateCommentResponse 创建评论响应结构

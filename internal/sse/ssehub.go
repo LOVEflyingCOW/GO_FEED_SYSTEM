@@ -3,11 +3,12 @@ package sse
 import (
 	"encoding/json"
 	"io"
-	"log"
 	"net/http"
 	"runtime/debug"
 	"sync"
 	"time"
+
+	"feedsystem_video_go/internal/pkg/logger"
 
 	"github.com/gin-gonic/gin"
 )
@@ -39,7 +40,7 @@ func NewHub() *Hub {
 func (h *Hub) Run() {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("SSE Hub recovered from panic: %v\n%s", r, debug.Stack())
+			logger.Printf("SSE Hub recovered from panic: %v\n%s", r, debug.Stack())
 		}
 	}()
 
@@ -169,7 +170,7 @@ func (h *Hub) Subscribe(accountID uint, c *gin.Context) error {
 func (h *Hub) SendTo(accountID uint, msg interface{}) bool {
 	data, err := json.Marshal(msg)
 	if err != nil {
-		log.Printf("SSE SendTo error: failed to marshal message: %v", err)
+		logger.Printf("SSE SendTo error: failed to marshal message: %v", err)
 		return false
 	}
 
@@ -178,19 +179,19 @@ func (h *Hub) SendTo(accountID uint, msg interface{}) bool {
 	h.mu.RUnlock()
 
 	if !ok {
-		log.Printf("SSE SendTo error: no client connected for account %d", accountID)
+		logger.Printf("SSE SendTo error: no client connected for account %d", accountID)
 		return false
 	}
 
-	log.Printf("SSE SendTo: sending message to account %d, %d clients connected", accountID, len(clients))
+	logger.Printf("SSE SendTo: sending message to account %d, %d clients connected", accountID, len(clients))
 
 	sent := false
 	for _, client := range clients {
 		if client.Send(data) {
 			sent = true
-			log.Printf("SSE SendTo: message sent successfully to account %d", accountID)
+			logger.Printf("SSE SendTo: message sent successfully to account %d", accountID)
 		} else {
-			log.Printf("SSE SendTo: client channel is full or closed for account %d", accountID)
+			logger.Printf("SSE SendTo: client channel is full or closed for account %d", accountID)
 		}
 	}
 	return sent

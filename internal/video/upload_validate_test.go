@@ -84,11 +84,11 @@ func TestSaveFile_RejectsDisguisedFiles(t *testing.T) {
 // 扩展名不在白名单、超过大小上限的文件在读取内容之前就被拒绝。
 func TestValidateUploadFile(t *testing.T) {
 	cases := []struct {
-		name      string
-		fileType  string
-		fileName  string
-		size      int64
-		wantErr   error
+		name     string
+		fileType string
+		fileName string
+		size     int64
+		wantErr  error
 	}{
 		{"mp4 ok", "video", "a.mp4", 1 << 10, nil},
 		{"mov ok", "video", "a.MOV", 1 << 10, nil},

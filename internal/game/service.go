@@ -3,7 +3,6 @@ package game
 import (
 	"context"
 	"errors"
-	"log"
 	"mime/multipart"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"feedsystem_video_go/internal/account"
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/middleware/redis"
+	"feedsystem_video_go/internal/pkg/logger"
 
 	"gorm.io/gorm"
 )
@@ -54,7 +54,7 @@ func (gs *GameService) EnsureBuiltinSnake(ctx context.Context) error {
 	if err := gs.gameRepository.CreateGame(ctx, game); err != nil {
 		return err
 	}
-	log.Printf("[GameService] builtin snake game seeded, id=%d", game.ID)
+	logger.Printf("[GameService] builtin snake game seeded, id=%d", game.ID)
 	return nil
 }
 
@@ -249,7 +249,7 @@ func (gs *GameService) SubmitScore(ctx context.Context, gameID, accountID uint, 
 
 	rank, err := gs.redisClient.ZRevRank(ctx, key, member)
 	if err != nil {
-		log.Printf("[WARN] [GameService] failed to get rank: %v", err)
+		logger.Printf("[WARN] [GameService] failed to get rank: %v", err)
 		rank = -1
 	}
 	if rank >= 0 {
