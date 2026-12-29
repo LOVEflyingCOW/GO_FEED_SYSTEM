@@ -88,10 +88,7 @@ func (mq *AIAnalyzeMQ) DeadLetterDepth() int {
 // count<=0 时重放全部。返回实际重放的条数。
 func (mq *AIAnalyzeMQ) ReplayDeadLetter(count int) (int, error) {
 	replayed := 0
-	for {
-		if count > 0 && replayed >= count {
-			break
-		}
+	for count <= 0 || replayed < count {
 		err := mq.client.RequeueOne(DeadLetterQueue, Exchange, routingAnalyze)
 		if err != nil {
 			if err == rabbitmq.ErrQueueEmpty {

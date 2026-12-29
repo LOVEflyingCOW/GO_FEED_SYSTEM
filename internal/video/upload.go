@@ -56,13 +56,13 @@ func (us *UploadService) UploadVideo(ctx context.Context, accountID uint, userna
 	if coverFile != nil {
 		coverPath, err = us.saveFile(coverFile, accountID, "cover")
 		if err != nil {
-			os.Remove(filepath.Join(us.uploadDir, videoPath))
+			_ = os.Remove(filepath.Join(us.uploadDir, videoPath))
 			return nil, fmt.Errorf("failed to save cover: %w", err)
 		}
 	} else {
 		coverPath, err = us.extractCover(videoPath, accountID)
 		if err != nil {
-			os.Remove(filepath.Join(us.uploadDir, videoPath))
+			_ = os.Remove(filepath.Join(us.uploadDir, videoPath))
 			return nil, fmt.Errorf("failed to extract cover: %w", err)
 		}
 	}
@@ -97,9 +97,9 @@ func (us *UploadService) UploadVideo(ctx context.Context, accountID uint, userna
 	// 保存视频记录到数据库
 	if err := us.videoRepository.CreateVideo(ctx, video); err != nil {
 		// 创建记录失败时清理已上传的文件
-		os.Remove(filepath.Join(us.uploadDir, videoPath))
+		_ = os.Remove(filepath.Join(us.uploadDir, videoPath))
 		if coverPath != "" {
-			os.Remove(filepath.Join(us.uploadDir, coverPath))
+			_ = os.Remove(filepath.Join(us.uploadDir, coverPath))
 		}
 		return nil, fmt.Errorf("failed to create video record: %w", err)
 	}
@@ -142,24 +142,23 @@ func (us *UploadService) saveFile(file *multipart.FileHeader, accountID uint, fi
 	if err != nil {
 		return "", err
 	}
-	defer src.Close()
-
+	defer func() { _ = src.Close() }()
 	// 创建目标文件
 	dst, err := os.Create(filePath)
 	if err != nil {
-		os.Remove(filePath)
+		_ = os.Remove(filePath)
 		return "", err
 	}
 
 	// 复制文件内容
 	if _, err := io.Copy(dst, src); err != nil {
-		dst.Close()
-		os.Remove(filePath)
+		_ = dst.Close()
+		_ = os.Remove(filePath)
 		return "", err
 	}
 
 	if err := dst.Close(); err != nil {
-		os.Remove(filePath)
+		_ = os.Remove(filePath)
 		return "", err
 	}
 
@@ -167,7 +166,7 @@ func (us *UploadService) saveFile(file *multipart.FileHeader, accountID uint, fi
 		// 文件头合法不等于内容是视频：用 ffprobe 确认能解出视频流，垃圾数据在这里被挡住
 		hasVideo, err := filecheck.HasVideoStream(filePath)
 		if err != nil || !hasVideo {
-			os.Remove(filePath)
+			_ = os.Remove(filePath)
 			if err != nil && filecheck.IsProbeUnavailable(err) {
 				return "", fmt.Errorf("ffprobe is not available on the server: %w", err)
 			}
@@ -225,7 +224,7 @@ func (us *UploadService) extractCover(videoPath string, accountID uint) (string,
 		OverWriteOutput().
 		Run()
 	if err != nil {
-		os.Remove(coverPath)
+		_ = os.Remove(coverPath)
 		return "", err
 	}
 
@@ -243,10 +242,9 @@ func (us *UploadService) getVideoDuration(videoPath string) (int, error) {
 		return 0, err
 	}
 
-	resultStr := string(result) //方便调试
 	var probeResult map[string]interface{}
 	// 解析JSON格式的探测结果
-	if err := json.Unmarshal([]byte(resultStr), &probeResult); err != nil {
+	if err := json.Unmarshal([]byte(result), &probeResult); err != nil {
 		return 0, err
 	}
 

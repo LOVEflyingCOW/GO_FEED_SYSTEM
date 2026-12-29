@@ -35,11 +35,6 @@ func (r *conversationRepository) UpsertConversation(ctx context.Context, account
 
 	if conversationID != "" {
 		// 尝试用 ID 解析：约定 conversation_id 可以是数字字符串，也可以是业务生成的短 ID
-		var id uint
-		if _, err := time.Parse("2006-01-02", conversationID); err == nil {
-			// 不是日期，可能是业务 ID
-		}
-		_ = id // 简化处理：如果 conversationID 是数字直接按 ID 找，否则总是新建
 		// 兼容：如果传入的 conversationID 本身是数据库 ID，直接按主键
 		if err := r.db.WithContext(ctx).First(conv, conversationID).Error; err == nil {
 			if conv.AccountID != accountID {

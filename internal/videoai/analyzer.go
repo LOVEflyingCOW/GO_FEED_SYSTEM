@@ -290,7 +290,7 @@ func buildUserContent(item *video.Video) string {
 		builder.WriteString(item.Tags)
 	}
 	if item.Duration > 0 {
-		builder.WriteString(fmt.Sprintf("\n时长：%d 秒", item.Duration))
+		fmt.Fprintf(&builder, "\n时长：%d 秒", item.Duration)
 	}
 	return builder.String()
 }

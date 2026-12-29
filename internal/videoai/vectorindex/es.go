@@ -82,7 +82,7 @@ func (e *ESIndex) Ping(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() {
 		return fmt.Errorf("elasticsearch ping failed: %s", res.String())
 	}
@@ -200,8 +200,8 @@ func (e *ESIndex) Replace(ctx context.Context, vectors map[uint][]float32) error
 	if err != nil {
 		return err
 	}
-	io.Copy(io.Discard, res.Body)
-	res.Body.Close()
+	_, _ = io.Copy(io.Discard, res.Body)
+	_ = res.Body.Close()
 	if res.IsError() {
 		return fmt.Errorf("failed to clear vector index: %s", res.String())
 	}
@@ -292,7 +292,7 @@ func (e *ESIndex) Search(ctx context.Context, vector []float32, limit int) ([]Ma
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() {
 		return nil, fmt.Errorf("elasticsearch knn search failed: %s", res.String())
 	}
@@ -389,7 +389,7 @@ func (e *ESIndex) Health(ctx context.Context) (Health, error) {
 	if err != nil {
 		return Health{}, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() {
 		return Health{}, fmt.Errorf("elasticsearch health query failed: %s", res.String())
 	}
@@ -473,8 +473,8 @@ func (e *ESIndex) indexExists(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	io.Copy(io.Discard, res.Body)
-	res.Body.Close()
+	_, _ = io.Copy(io.Discard, res.Body)
+	_ = res.Body.Close()
 	switch res.StatusCode {
 	case 200:
 		return true, nil
@@ -514,7 +514,7 @@ func (e *ESIndex) createIndex(ctx context.Context, dim int) error {
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() {
 		return fmt.Errorf("failed to create vector index: %s", res.String())
 	}
@@ -529,7 +529,7 @@ func (e *ESIndex) mappingDimensions(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() {
 		return 0, fmt.Errorf("failed to read vector index mapping: %s", res.String())
 	}
@@ -585,7 +585,7 @@ func (e *ESIndex) deleteByVideos(ctx context.Context, ids []uint) error {
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() && res.StatusCode != 404 {
 		return fmt.Errorf("failed to delete vectors: %s", res.String())
 	}
@@ -641,7 +641,7 @@ func (e *ESIndex) bulkWriteVideos(ctx context.Context, vectors map[uint][][]floa
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() {
 		return fmt.Errorf("failed to bulk index vectors: %s", res.String())
 	}

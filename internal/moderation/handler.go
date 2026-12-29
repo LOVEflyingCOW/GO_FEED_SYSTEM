@@ -75,7 +75,7 @@ func (h *Handler) ReviewReport(c *gin.Context) {
 		return
 	}
 
-	report, err := h.service.ReviewReport(c.Request.Context(), handlerID, uint(reportID), req.Action, req.Result)
+	report, err := h.service.ReviewReport(c.Request.Context(), handlerID, reportID, req.Action, req.Result)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return

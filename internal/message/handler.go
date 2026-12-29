@@ -52,7 +52,7 @@ func (h *MessageHandler) GetMessages(c *gin.Context) {
 
 	page, limit := middleware.PageParams(c, 50, 100)
 
-	messages, total, err := h.messageService.GetMessages(c.Request.Context(), accountID, uint(otherID), page, limit)
+	messages, total, err := h.messageService.GetMessages(c.Request.Context(), accountID, otherID, page, limit)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -114,7 +114,7 @@ func (h *MessageHandler) MarkVideoMessageAsRead(c *gin.Context) {
 		return
 	}
 
-	if err := h.messageService.MarkVideoMessageAsRead(c.Request.Context(), accountID, uint(messageID)); err != nil {
+	if err := h.messageService.MarkVideoMessageAsRead(c.Request.Context(), accountID, messageID); err != nil {
 		apierror.AbortWithError(c, err)
 		return
 	}

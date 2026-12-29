@@ -1,0 +1,47 @@
+# golangci-lint v2 配置。CI 与本地都跑 `golangci-lint run`，有告警即失败。
+version: "2"
+
+run:
+  timeout: 10m
+  # 测试文件也要过一遍：测试里的错误同样会掩盖问题
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - errcheck      # 未处理的 error
+    - govet         # go vet 的全部检查
+    - staticcheck   # 一组静态分析，含未使用代码、可疑写法
+    - unused        # 未使用的函数、变量、类型
+    - ineffassign   # 赋值后立刻被覆盖
+    - unconvert     # 多余的类型转换
+    - misspell      # 英文拼写
+    - revive        # 代码风格与常见错误，替代 golint
+    - copyloopvar   # 循环变量捕获
+  settings:
+    revive:
+      rules:
+        - name: exported
+          disabled: true # 不强制给每个导出符号写注释
+    staticcheck:
+      checks: ["all", "-ST1000", "-ST1003", "-ST1020", "-ST1021", "-ST1022"]
+  exclusions:
+    rules:
+      # 测试里可以忽略一些错误返回，命名也更随意
+      - path: _test\.go
+        linters:
+          - errcheck
+          - revive
+
+formatters:
+  enable:
+    - gofmt       # 格式
+    - goimports   # import 分组与排序：本模块的包放最后一组
+  settings:
+    goimports:
+      local-prefixes:
+        - feedsystem_video_go
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

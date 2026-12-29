@@ -135,7 +135,7 @@ func (e *ESClient) Ping(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() {
 		return fmt.Errorf("elasticsearch ping failed: %s", res.String())
 	}
@@ -154,9 +154,8 @@ func (e *ESClient) EnsureIndex(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	io.Copy(io.Discard, res.Body)
-	res.Body.Close()
-
+	_, _ = io.Copy(io.Discard, res.Body)
+	_ = res.Body.Close()
 	if res.StatusCode == 200 {
 		return nil
 	}
@@ -169,7 +168,7 @@ func (e *ESClient) EnsureIndex(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer createRes.Body.Close()
+	defer func() { _ = createRes.Body.Close() }()
 	if createRes.IsError() {
 		return fmt.Errorf("failed to create index: %s", createRes.String())
 	}
@@ -199,7 +198,7 @@ func (e *ESClient) IndexVideo(ctx context.Context, doc VideoDoc) error {
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() {
 		return fmt.Errorf("failed to index video: %s", res.String())
 	}
@@ -220,7 +219,7 @@ func (e *ESClient) DeleteVideo(ctx context.Context, videoID uint) error {
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() && res.StatusCode != 404 {
 		return fmt.Errorf("failed to delete video: %s", res.String())
 	}
@@ -254,7 +253,7 @@ func (e *ESClient) SearchVideosWithFilter(ctx context.Context, keyword string, l
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() {
 		return nil, fmt.Errorf("elasticsearch search failed: %s", res.String())
 	}
@@ -320,7 +319,7 @@ func (e *ESClient) Suggest(ctx context.Context, keyword string, limit int) ([]st
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.IsError() {
 		return nil, fmt.Errorf("elasticsearch suggest failed: %s", res.String())
 	}

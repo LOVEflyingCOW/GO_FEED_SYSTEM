@@ -199,7 +199,7 @@ func main() {
 	if err != nil {
 		logger.Fatalf("connect mysql failed: %v", err)
 	}
-	defer db.CloseDB(sqlDB)
+	defer func() { _ = db.CloseDB(sqlDB) }()
 	sqlDB.Logger = gormlogger.Default.LogMode(gormlogger.Silent)
 	if underlying, derr := sqlDB.DB(); derr == nil {
 		underlying.SetMaxOpenConns(50)
@@ -217,7 +217,7 @@ func main() {
 	if err := redisClient.Ping(ctx); err != nil {
 		logger.Fatalf("connect redis failed: %v", err)
 	}
-	defer redisClient.Close()
+	defer func() { _ = redisClient.Close() }()
 	fmt.Println("  [OK] Redis 已连接")
 
 	// 3. 连接 RabbitMQ（可选，失败则跳过异步/MQ压测）
@@ -227,7 +227,7 @@ func main() {
 		fmt.Printf("  [WARN] RabbitMQ 连接失败，跳过异步/MQ压测: %v\n", err)
 		rabbitMQClient = nil
 	} else {
-		defer rabbitMQClient.Close()
+		defer func() { _ = rabbitMQClient.Close() }()
 		fmt.Println("  [OK] RabbitMQ 已连接")
 	}
 

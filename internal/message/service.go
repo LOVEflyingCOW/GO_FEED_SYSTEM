@@ -8,6 +8,7 @@ import (
 
 	"feedsystem_video_go/internal/account"
 	"feedsystem_video_go/internal/apierror"
+	"feedsystem_video_go/internal/pkg/logger"
 	"feedsystem_video_go/internal/sse"
 
 	"gorm.io/gorm"
@@ -107,8 +108,9 @@ func (ms *MessageService) GetMessages(ctx context.Context, accountID, otherID ui
 		return nil, 0, err
 	}
 
-	err = ms.messageRepository.MarkAsRead(ctx, accountID, otherID)
-	if err != nil {
+	// 标记已读失败不影响返回消息列表，但要留下痕迹
+	if err := ms.messageRepository.MarkAsRead(ctx, accountID, otherID); err != nil {
+		logger.Warn("MessageService", "failed to mark messages as read: %v", err)
 	}
 
 	if len(messages) == 0 {

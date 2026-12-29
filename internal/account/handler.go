@@ -96,7 +96,7 @@ func (h *AccountHandler) FindByID(c *gin.Context) {
 	if !ok {
 		return
 	}
-	acc, err := h.accountService.FindByID(c.Request.Context(), uint(id))
+	acc, err := h.accountService.FindByID(c.Request.Context(), id)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return

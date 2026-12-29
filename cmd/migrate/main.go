@@ -41,7 +41,7 @@ func main() {
 	if err != nil {
 		fail("get sql.DB: %v", err)
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	switch command {
 	case "up":

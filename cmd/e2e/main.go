@@ -27,7 +27,6 @@ var (
 	token   string
 	peerTok string
 	myID    uint
-	peerID  uint
 	videoID uint
 	stamp   = time.Now().UnixNano() % 1_000_000
 )
@@ -61,7 +60,6 @@ func main() {
 			return err
 		}
 		peerTok = str(body, "token")
-		peerID = uint(num(body, "account_id"))
 		return nil
 	})
 	check("upload video", uploadVideo)
@@ -151,7 +149,7 @@ func main() {
 			return err
 		}
 		if resp.StatusCode != 200 {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			return fmt.Errorf("status %d", resp.StatusCode)
 		}
 		go func() {
@@ -228,7 +226,7 @@ func main() {
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode != 200 || !strings.Contains(string(raw), "http_requests_total") {
 			return fmt.Errorf("metrics endpoint: %d", resp.StatusCode)
@@ -245,7 +243,7 @@ func main() {
 				if err != nil {
 					return nil
 				}
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				time.Sleep(500 * time.Millisecond)
 			}
 			return fmt.Errorf("server still reachable after 30s")
@@ -283,7 +281,7 @@ func call(method, path, tok string, body []byte, want int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != want {
 		return string(raw), fmt.Errorf("status %d, want %d: %s", resp.StatusCode, want, truncate(raw))
@@ -307,7 +305,7 @@ func expect(method, path, tok string, body []byte, want ...int) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	ok := false
 	for _, w := range want {
@@ -322,9 +320,12 @@ func expect(method, path, tok string, body []byte, want ...int) error {
 }
 
 func uploadVideo() error {
+	// 源码里在 testdata/，镜像里放在 /app/e2e-testdata
 	sample, err := os.ReadFile("testdata/sample.mp4")
 	if err != nil {
-		return fmt.Errorf("read sample: %w", err)
+		if sample, err = os.ReadFile("e2e-testdata/sample.mp4"); err != nil {
+			return fmt.Errorf("read sample: %w", err)
+		}
 	}
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
@@ -342,7 +343,7 @@ func uploadVideo() error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("status %d: %s", resp.StatusCode, truncate(raw))

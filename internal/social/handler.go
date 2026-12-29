@@ -29,7 +29,7 @@ func (h *SocialHandler) Follow(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.socialService.Follow(c.Request.Context(), accountID, uint(targetID))
+	resp, err := h.socialService.Follow(c.Request.Context(), accountID, targetID)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -50,7 +50,7 @@ func (h *SocialHandler) Unfollow(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.socialService.Unfollow(c.Request.Context(), accountID, uint(targetID))
+	resp, err := h.socialService.Unfollow(c.Request.Context(), accountID, targetID)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -67,7 +67,7 @@ func (h *SocialHandler) GetFollowers(c *gin.Context) {
 
 	page, limit := middleware.PageParams(c, 20, 100)
 
-	followers, total, err := h.socialService.GetFollowers(c.Request.Context(), uint(targetID), page, limit)
+	followers, total, err := h.socialService.GetFollowers(c.Request.Context(), targetID, page, limit)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -87,7 +87,7 @@ func (h *SocialHandler) GetFollowing(c *gin.Context) {
 
 	page, limit := middleware.PageParams(c, 20, 100)
 
-	following, total, err := h.socialService.GetFollowing(c.Request.Context(), uint(accountID), page, limit)
+	following, total, err := h.socialService.GetFollowing(c.Request.Context(), accountID, page, limit)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -107,7 +107,7 @@ func (h *SocialHandler) GetProfile(c *gin.Context) {
 
 	requestAccountID, _ := middleware.GetAccountID(c)
 
-	profile, err := h.socialService.GetProfile(c.Request.Context(), uint(accountID), requestAccountID)
+	profile, err := h.socialService.GetProfile(c.Request.Context(), accountID, requestAccountID)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return

@@ -154,8 +154,7 @@ func (us *UploadService) saveAndExtract(file *multipart.FileHeader, targetDir st
 	if err != nil {
 		return "", err
 	}
-	defer src.Close()
-
+	defer func() { _ = src.Close() }()
 	switch ext {
 	case ".zip":
 		tmpPath := filepath.Join(targetDir, "game.zip")
@@ -164,7 +163,7 @@ func (us *UploadService) saveAndExtract(file *multipart.FileHeader, targetDir st
 			return "", err
 		}
 		if _, err := io.Copy(dst, src); err != nil {
-			dst.Close()
+			_ = dst.Close()
 			_ = os.Remove(tmpPath)
 			return "", err
 		}
@@ -184,7 +183,7 @@ func (us *UploadService) saveAndExtract(file *multipart.FileHeader, targetDir st
 			return "", err
 		}
 		if _, err := io.Copy(dst, src); err != nil {
-			dst.Close()
+			_ = dst.Close()
 			return "", err
 		}
 		if err := dst.Close(); err != nil {
@@ -212,14 +211,13 @@ func (us *UploadService) saveIcon(file *multipart.FileHeader, accountID uint, di
 	if err != nil {
 		return "", err
 	}
-	defer src.Close()
-
+	defer func() { _ = src.Close() }()
 	dst, err := os.Create(filePath)
 	if err != nil {
 		return "", err
 	}
 	if _, err := io.Copy(dst, src); err != nil {
-		dst.Close()
+		_ = dst.Close()
 		_ = os.Remove(filePath)
 		return "", err
 	}
@@ -237,8 +235,7 @@ func extractZip(zipPath, destDir string) error {
 	if err != nil {
 		return err
 	}
-	defer r.Close()
-
+	defer func() { _ = r.Close() }()
 	for _, f := range r.File {
 		name := filepath.Clean(f.Name)
 		if name == "." {
@@ -269,12 +266,12 @@ func extractZip(zipPath, destDir string) error {
 		}
 		writer, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 		if err != nil {
-			reader.Close()
+			_ = reader.Close()
 			return err
 		}
 		_, err = io.Copy(writer, reader)
-		reader.Close()
-		writer.Close()
+		_ = reader.Close()
+		_ = writer.Close()
 		if err != nil {
 			return err
 		}

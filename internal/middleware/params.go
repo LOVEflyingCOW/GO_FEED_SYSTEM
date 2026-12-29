@@ -84,7 +84,7 @@ func BindJSON(c *gin.Context, obj interface{}) bool {
 func jsonNames(obj interface{}) map[string]string {
 	names := make(map[string]string)
 	typ := reflect.TypeOf(obj)
-	for typ != nil && typ.Kind() == reflect.Ptr {
+	for typ != nil && typ.Kind() == reflect.Pointer {
 		typ = typ.Elem()
 	}
 	if typ == nil || typ.Kind() != reflect.Struct {

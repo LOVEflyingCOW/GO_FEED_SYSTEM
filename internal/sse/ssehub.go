@@ -232,7 +232,7 @@ func (h *Hub) ServeSSE(c *gin.Context) {
 	c.Header("Access-Control-Expose-Headers", "Content-Type")
 	c.Header("X-Accel-Buffering", "no")
 
-	h.Subscribe(accountID, c)
+	_ = h.Subscribe(accountID, c)
 }
 
 type Notification struct {

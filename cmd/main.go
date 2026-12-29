@@ -124,7 +124,7 @@ func main() {
 	if err != nil {
 		logger.Fatalf("Failed to connect database: %v", err)
 	}
-	defer db.CloseDB(sqlDB)
+	defer func() { _ = db.CloseDB(sqlDB) }()
 	logger.Printf("Database connected")
 
 	// 表结构由 goose 迁移管理（internal/db/migrations）。本地开发默认启动时自动升级；
@@ -153,7 +153,7 @@ func main() {
 	if err := redisClient.Ping(context.Background()); err != nil {
 		logger.Fatalf("Failed to connect Redis: %v", err)
 	}
-	defer redisClient.Close()
+	defer func() { _ = redisClient.Close() }()
 	logger.Printf("Redis connected")
 
 	// 初始化 Elasticsearch 客户端（未配置地址时自动禁用，搜索降级 MySQL）
@@ -177,7 +177,7 @@ func main() {
 		logger.Printf("Warning: Failed to connect RabbitMQ: %v", err)
 		rabbitMQClient = nil
 	} else {
-		defer rabbitMQClient.Close()
+		defer func() { _ = rabbitMQClient.Close() }()
 		logger.Printf("RabbitMQ connected")
 	}
 

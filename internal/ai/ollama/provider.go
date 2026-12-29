@@ -67,7 +67,7 @@ func (p *Provider) Probe(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%s: /models request failed: %w", p.Name(), err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 500 {
 		// 4xx（如 404 或 401）——服务在线但路径或鉴权有问题，算通了。
 		// 5xx 才算服务故障。
@@ -209,7 +209,7 @@ func (p *Provider) ChatStream(ctx context.Context, req ai.ChatRequest, onDelta f
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return &ai.StatusError{Provider: p.Name(), StatusCode: resp.StatusCode, Body: readSnippet(resp.Body)}
 	}
@@ -310,7 +310,7 @@ func (p *Provider) postJSON(ctx context.Context, path string, in any, out any) e
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return &ai.StatusError{Provider: p.Name(), StatusCode: resp.StatusCode, Body: readSnippet(resp.Body)}
 	}

@@ -532,16 +532,14 @@ func (as *AccountService) UploadAvatar(ctx context.Context, accountID uint, file
 	if err != nil {
 		return "", err
 	}
-	defer src.Close()
-
+	defer func() { _ = src.Close() }()
 	dst, err := os.Create(filePath)
 	if err != nil {
 		return "", err
 	}
-	defer dst.Close()
-
+	defer func() { _ = dst.Close() }()
 	if _, err := io.Copy(dst, src); err != nil {
-		os.Remove(filePath)
+		_ = os.Remove(filePath)
 		return "", err
 	}
 
@@ -551,7 +549,7 @@ func (as *AccountService) UploadAvatar(ctx context.Context, accountID uint, file
 	// 更新数据库中的头像URL
 	if err := as.accountRepository.UpdateAvatar(ctx, accountID, avatarURL); err != nil {
 		// 如果更新失败，删除已上传的文件
-		os.Remove(filePath)
+		_ = os.Remove(filePath)
 		return "", err
 	}
 

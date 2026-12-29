@@ -311,13 +311,13 @@ func buildUserContent(profile string, candidates []RankCandidate) string {
 	builder.WriteString(profile)
 	builder.WriteString("\n候选视频（按基线顺序）：\n")
 	for index, candidate := range candidates {
-		builder.WriteString(fmt.Sprintf("%d. ID=%d 标题=%s 标签=%s 热度=%d\n",
+		fmt.Fprintf(&builder, "%d. ID=%d 标题=%s 标签=%s 热度=%d\n",
 			index+1,
 			candidate.ID,
 			sanitizeLine(candidate.Title, maxTitleRunes),
 			sanitizeLine(candidate.Tags, maxTagsRunes),
 			candidate.HotScore,
-		))
+		)
 	}
 	builder.WriteString("请输出包含全部 ID 的完整排列。")
 	return builder.String()

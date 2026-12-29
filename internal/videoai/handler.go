@@ -125,7 +125,7 @@ func (h *Handler) SimilarVideos(c *gin.Context) {
 	ids := make([]uint, 0, len(matches))
 	scores := make(map[uint]float64, len(matches))
 	for _, match := range matches {
-		if match.VideoID == uint(videoID) {
+		if match.VideoID == videoID {
 			continue
 		}
 		ids = append(ids, match.VideoID)

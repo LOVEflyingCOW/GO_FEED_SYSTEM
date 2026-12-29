@@ -27,9 +27,9 @@ type CheckerFunc struct {
 	Fn          func(ctx context.Context) error
 }
 
-func (c CheckerFunc) Name() string                      { return c.CheckerName }
-func (c CheckerFunc) IsOptional() bool                  { return c.OptionalDep }
-func (c CheckerFunc) Check(ctx context.Context) error   { return c.Fn(ctx) }
+func (c CheckerFunc) Name() string                    { return c.CheckerName }
+func (c CheckerFunc) IsOptional() bool                { return c.OptionalDep }
+func (c CheckerFunc) Check(ctx context.Context) error { return c.Fn(ctx) }
 
 type Handler struct {
 	checks []Checker

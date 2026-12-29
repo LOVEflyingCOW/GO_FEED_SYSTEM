@@ -60,7 +60,7 @@ func CheckMultipartFile(file *multipart.FileHeader) error {
 	if err != nil {
 		return err
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	return CheckContent(strings.ToLower(filepath.Ext(file.Filename)), src)
 }
 
