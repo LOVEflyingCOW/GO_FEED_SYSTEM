@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -19,6 +21,7 @@ import (
 	"feedsystem_video_go/internal/config"
 	"feedsystem_video_go/internal/db"
 	"feedsystem_video_go/internal/pkg/testhelper"
+	"feedsystem_video_go/internal/video"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -123,8 +126,17 @@ func (h *harness) login(username string) (string, uint) {
 	return token, accountID
 }
 
+// ffmpegAvailable：上传视频要靠 ffprobe / ffmpeg 抽封面，没有装的环境里改为直接写一条视频记录。
+var ffmpegAvailable = func() bool {
+	_, err := exec.LookPath("ffmpeg")
+	return err == nil
+}()
+
 func (h *harness) seedVideo(token string) uint {
 	h.t.Helper()
+	if !ffmpegAvailable {
+		return h.seedVideoRow(token)
+	}
 	sample, err := os.ReadFile("testdata/sample.mp4")
 	require.NoError(h.t, err)
 
@@ -663,4 +675,24 @@ func keys(items []interface{}) []float64 {
 		out = append(out, it.(map[string]interface{})["video_id"].(float64))
 	}
 	return out
+}
+
+// seedVideoRow 不经过上传接口，直接写入视频记录：只在没有 ffmpeg 的环境里使用，
+// 让依赖“有一条视频”的路由测试与 ffmpeg 解耦。上传接口自身的校验（401 / 400）仍然会测。
+func (h *harness) seedVideoRow(token string) uint {
+	h.t.Helper()
+	claims, err := auth.ParseToken(strings.TrimPrefix(token, "Bearer "))
+	require.NoError(h.t, err)
+	row := &video.Video{
+		AccountID:  claims.AccountID,
+		Username:   claims.Username,
+		Title:      "route test video",
+		VideoPath:  "videos/route-test.mp4",
+		CoverPath:  "covers/route-test.jpg",
+		Tags:       "test",
+		Duration:   1,
+		Visibility: video.VisibilityPublic,
+	}
+	require.NoError(h.t, h.db.Video.CreateVideo(context.Background(), row))
+	return row.ID
 }
