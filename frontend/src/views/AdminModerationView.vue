@@ -1,153 +1,156 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
-import { useUserStore } from '@/stores/user'
-import { moderationAPI } from '@/api'
-import type { Report, ModerationRecord, ModerationStats } from '@/types'
-import { ArrowLeft, ShieldCheck, Flag, ScanLine, BarChart3, RefreshCw } from 'lucide-vue-next'
+import { ref, onMounted } from 'vue';
+import { errorMessage } from '@/composables/useToast';
+import { useRouter } from 'vue-router';
+import { useUserStore } from '@/stores/user';
+import { moderationAPI } from '@/api';
+import type { Report, ModerationRecord, ModerationStats } from '@/types';
+import { ArrowLeft, ShieldCheck, Flag, ScanLine, BarChart3, RefreshCw } from '@lucide/vue';
 
-const router = useRouter()
-const userStore = useUserStore()
+const router = useRouter();
+const userStore = useUserStore();
 
-type Tab = 'reports' | 'records' | 'stats'
-const activeTab = ref<Tab>('reports')
+type Tab = 'reports' | 'records' | 'stats';
+const activeTab = ref<Tab>('reports');
 
-const loading = ref(false)
-const toast = ref('')
-let toastTimer: ReturnType<typeof setTimeout> | null = null
+const loading = ref(false);
+const toast = ref('');
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 const showToast = (msg: string) => {
-  toast.value = msg
-  if (toastTimer) clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => { toast.value = '' }, 2500)
-}
+  toast.value = msg;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.value = '';
+  }, 2500);
+};
 
 const formatTime = (timeStr: string) => {
-  if (!timeStr) return ''
-  const d = new Date(timeStr)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
+  if (!timeStr) return '';
+  const d = new Date(timeStr);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
 
 // ---------- 举报审核 ----------
-const reports = ref<Report[]>([])
-const reportStatusFilter = ref('')
+const reports = ref<Report[]>([]);
+const reportStatusFilter = ref('');
 const reportStatuses = [
   { key: '', label: '全部' },
   { key: 'pending', label: '待处理' },
   { key: 'processing', label: '处理中' },
   { key: 'resolved', label: '已处理' },
-  { key: 'rejected', label: '已驳回' }
-]
+  { key: 'rejected', label: '已驳回' },
+];
 
 const reportStatusText: Record<string, string> = {
   pending: '待处理',
   processing: '处理中',
   resolved: '已处理',
-  rejected: '已驳回'
-}
+  rejected: '已驳回',
+};
 
 const targetTypeText: Record<string, string> = {
   video: '视频',
   comment: '评论',
-  user: '用户'
-}
+  user: '用户',
+};
 
 const loadReports = async () => {
-  loading.value = true
+  loading.value = true;
   try {
-    const res = await moderationAPI.listReports(reportStatusFilter.value || undefined, 1, 100)
-    reports.value = res.reports || []
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '加载举报列表失败')
+    const res = await moderationAPI.listReports(reportStatusFilter.value || undefined, 1, 100);
+    reports.value = res.reports || [];
+  } catch (err) {
+    showToast(errorMessage(err, '加载举报列表失败'));
   } finally {
-    loading.value = false
+    loading.value = false;
   }
-}
+};
 
-const reviewingId = ref(0)
-const reviewResult = ref('')
-const showReview = ref(false)
+const reviewingId = ref(0);
+const reviewResult = ref('');
+const showReview = ref(false);
 
 const openReview = (r: Report) => {
-  reviewingId.value = r.id
-  reviewResult.value = ''
-  showReview.value = true
-}
+  reviewingId.value = r.id;
+  reviewResult.value = '';
+  showReview.value = true;
+};
 
 const submitReview = async (action: 'resolved' | 'rejected') => {
-  if (!reviewingId.value) return
+  if (!reviewingId.value) return;
   try {
-    await moderationAPI.reviewReport(reviewingId.value, action, reviewResult.value)
-    showToast(action === 'resolved' ? '已处理举报' : '已驳回举报')
-    showReview.value = false
-    await Promise.all([loadReports(), loadStats()])
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '处理失败')
+    await moderationAPI.reviewReport(reviewingId.value, action, reviewResult.value);
+    showToast(action === 'resolved' ? '已处理举报' : '已驳回举报');
+    showReview.value = false;
+    await Promise.all([loadReports(), loadStats()]);
+  } catch (err) {
+    showToast(errorMessage(err, '处理失败'));
   }
-}
+};
 
 // ---------- 机器审核记录 ----------
-const records = ref<ModerationRecord[]>([])
+const records = ref<ModerationRecord[]>([]);
 
 const riskLevelText: Record<string, string> = {
   low: '低风险',
   medium: '中风险',
-  high: '高风险'
-}
+  high: '高风险',
+};
 
 const actionText: Record<string, string> = {
   pass: '通过',
   review: '需复核',
-  block: '拦截'
-}
+  block: '拦截',
+};
 
 const loadRecords = async () => {
-  loading.value = true
+  loading.value = true;
   try {
-    const res = await moderationAPI.listRecords(1, 100)
-    records.value = res.records || []
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '加载审核记录失败')
+    const res = await moderationAPI.listRecords(1, 100);
+    records.value = res.records || [];
+  } catch (err) {
+    showToast(errorMessage(err, '加载审核记录失败'));
   } finally {
-    loading.value = false
+    loading.value = false;
   }
-}
+};
 
 // ---------- 概览 ----------
 const stats = ref<ModerationStats>({
   pending_reports: 0,
   machine_records: 0,
   blocked_records: 0,
-  review_records: 0
-})
+  review_records: 0,
+});
 
 const loadStats = async () => {
   try {
-    stats.value = await moderationAPI.stats()
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '加载统计失败')
+    stats.value = await moderationAPI.stats();
+  } catch (err) {
+    showToast(errorMessage(err, '加载统计失败'));
   }
-}
+};
 
 const switchTab = (tab: Tab) => {
-  activeTab.value = tab
-  if (tab === 'reports') loadReports()
-  else if (tab === 'records') loadRecords()
-  else loadStats()
-}
+  activeTab.value = tab;
+  if (tab === 'reports') loadReports();
+  else if (tab === 'records') loadRecords();
+  else loadStats();
+};
 
 onMounted(() => {
-  if (!userStore.isLoggedIn()) {
-    router.push('/login')
-    return
+  if (!userStore.isLoggedIn) {
+    router.push('/login');
+    return;
   }
-  if (!userStore.isAdmin()) {
-    router.push('/')
-    return
+  if (!userStore.isAdmin) {
+    router.push('/');
+    return;
   }
-  loadReports()
-  loadStats()
-})
+  loadReports();
+  loadStats();
+});
 </script>
 
 <template>
@@ -164,11 +167,11 @@ onMounted(() => {
 
     <nav class="moderation-tabs">
       <button
-        v-for="tab in ([
+        v-for="tab in [
           { key: 'reports', label: '举报审核', icon: Flag },
           { key: 'records', label: '机器审核', icon: ScanLine },
-          { key: 'stats', label: '概览', icon: BarChart3 }
-        ] as const)"
+          { key: 'stats', label: '概览', icon: BarChart3 },
+        ] as const"
         :key="tab.key"
         class="moderation-tab"
         :class="{ active: activeTab === tab.key }"
@@ -188,8 +191,13 @@ onMounted(() => {
             :key="s.key"
             class="filter-chip"
             :class="{ active: reportStatusFilter === s.key }"
-            @click="reportStatusFilter = s.key; loadReports()"
-          >{{ s.label }}</button>
+            @click="
+              reportStatusFilter = s.key;
+              loadReports();
+            "
+          >
+            {{ s.label }}
+          </button>
         </div>
 
         <div v-if="loading && reports.length === 0" class="loading-state">
@@ -206,15 +214,19 @@ onMounted(() => {
               <span class="report-source" :class="{ machine: r.source === 'machine' }">
                 {{ r.source === 'machine' ? '机器' : '用户' }}
               </span>
-              <span class="report-status" :class="r.status">{{ reportStatusText[r.status] || r.status }}</span>
+              <span class="report-status" :class="r.status">{{
+                reportStatusText[r.status] || r.status
+              }}</span>
             </div>
             <div class="report-meta">
-              <span class="report-type">{{ targetTypeText[r.target_type] || r.target_type }} #{{ r.target_id }}</span>
+              <span class="report-type"
+                >{{ targetTypeText[r.target_type] || r.target_type }} #{{ r.target_id }}</span
+              >
               <span class="report-reporter">举报人 {{ r.reporter_id }}</span>
               <span class="report-time">{{ formatTime(r.created_at) }}</span>
             </div>
             <p class="report-reason">{{ r.reason }}</p>
-            <div v-if="(r.status === 'pending' || r.status === 'processing')" class="report-actions">
+            <div v-if="r.status === 'pending' || r.status === 'processing'" class="report-actions">
               <button class="mini-btn danger" @click="openReview(r)">处理</button>
             </div>
           </div>
@@ -233,13 +245,19 @@ onMounted(() => {
         <div v-else class="record-list">
           <div v-for="rec in records" :key="rec.id" class="record-card">
             <div class="record-head">
-              <span class="record-type">{{ targetTypeText[rec.target_type] || rec.target_type }} #{{ rec.target_id }}</span>
-              <span class="record-action" :class="rec.action">{{ actionText[rec.action] || rec.action }}</span>
+              <span class="record-type"
+                >{{ targetTypeText[rec.target_type] || rec.target_type }} #{{ rec.target_id }}</span
+              >
+              <span class="record-action" :class="rec.action">{{
+                actionText[rec.action] || rec.action
+              }}</span>
             </div>
             <p class="record-content">{{ rec.content }}</p>
             <div class="record-foot">
               <span class="record-risk">风险分 {{ rec.risk_score }}</span>
-              <span class="record-level" :class="rec.risk_level">{{ riskLevelText[rec.risk_level] || rec.risk_level }}</span>
+              <span class="record-level" :class="rec.risk_level">{{
+                riskLevelText[rec.risk_level] || rec.risk_level
+              }}</span>
               <span v-if="rec.hit_words" class="record-hits">命中: {{ rec.hit_words }}</span>
               <span class="record-time">{{ formatTime(rec.created_at) }}</span>
             </div>
@@ -279,7 +297,12 @@ onMounted(() => {
     <div v-if="showReview" class="modal" @click.self="showReview = false">
       <div class="modal-card">
         <h3>处理举报 #{{ reviewingId }}</h3>
-        <textarea v-model="reviewResult" placeholder="处理结果说明（可选）" class="form-textarea" rows="3"></textarea>
+        <textarea
+          v-model="reviewResult"
+          placeholder="处理结果说明（可选）"
+          class="form-textarea"
+          rows="3"
+        ></textarea>
         <div class="modal-actions">
           <button class="mini-btn" @click="showReview = false">取消</button>
           <button class="mini-btn danger" @click="submitReview('rejected')">驳回</button>
@@ -454,10 +477,22 @@ onMounted(() => {
   margin-left: auto;
 }
 
-.report-status.pending { background: rgba(255, 159, 10, 0.15); color: #ff9f0a; }
-.report-status.processing { background: rgba(90, 200, 250, 0.15); color: #5ac8fa; }
-.report-status.resolved { background: rgba(53, 199, 89, 0.15); color: #35c759; }
-.report-status.rejected { background: rgba(255, 255, 255, 0.08); color: #aaa; }
+.report-status.pending {
+  background: rgba(255, 159, 10, 0.15);
+  color: #ff9f0a;
+}
+.report-status.processing {
+  background: rgba(90, 200, 250, 0.15);
+  color: #5ac8fa;
+}
+.report-status.resolved {
+  background: rgba(53, 199, 89, 0.15);
+  color: #35c759;
+}
+.report-status.rejected {
+  background: rgba(255, 255, 255, 0.08);
+  color: #aaa;
+}
 
 .report-meta {
   display: flex;
@@ -497,9 +532,18 @@ onMounted(() => {
   margin-left: auto;
 }
 
-.record-action.pass { background: rgba(53, 199, 89, 0.15); color: #35c759; }
-.record-action.review { background: rgba(255, 159, 10, 0.15); color: #ff9f0a; }
-.record-action.block { background: rgba(255, 69, 58, 0.15); color: #ff453a; }
+.record-action.pass {
+  background: rgba(53, 199, 89, 0.15);
+  color: #35c759;
+}
+.record-action.review {
+  background: rgba(255, 159, 10, 0.15);
+  color: #ff9f0a;
+}
+.record-action.block {
+  background: rgba(255, 69, 58, 0.15);
+  color: #ff453a;
+}
 
 .record-content {
   margin: 0 0 10px;
@@ -521,9 +565,15 @@ onMounted(() => {
   color: #888;
 }
 
-.record-level.low { color: #35c759; }
-.record-level.medium { color: #ff9f0a; }
-.record-level.high { color: #ff453a; }
+.record-level.low {
+  color: #35c759;
+}
+.record-level.medium {
+  color: #ff9f0a;
+}
+.record-level.high {
+  color: #ff453a;
+}
 
 .record-hits {
   color: #af52de;
@@ -555,8 +605,12 @@ onMounted(() => {
   margin-bottom: 6px;
 }
 
-.stat-value.danger { color: #ff453a; }
-.stat-value.warn { color: #ff9f0a; }
+.stat-value.danger {
+  color: #ff453a;
+}
+.stat-value.warn {
+  color: #ff9f0a;
+}
 
 .stat-label {
   font-size: 13px;
@@ -660,8 +714,14 @@ onMounted(() => {
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateX(-50%) translateY(8px); }
-  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
 }
 
 .loading-state {
@@ -684,7 +744,9 @@ onMounted(() => {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .empty-state {
@@ -696,7 +758,9 @@ onMounted(() => {
 }
 
 @media (min-width: 768px) {
-  .moderation-header, .moderation-tabs, .moderation-body {
+  .moderation-header,
+  .moderation-tabs,
+  .moderation-body {
     max-width: 720px;
     width: 100%;
     margin-left: auto;

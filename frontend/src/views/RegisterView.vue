@@ -1,7 +1,8 @@
-<script setup lang="ts">import { ref } from 'vue';
+<script setup lang="ts">
+import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { accountAPI } from '@/api';
-import { User, Lock, Eye, EyeOff } from 'lucide-vue-next';
+import { User, Lock, Eye, EyeOff } from '@lucide/vue';
 const router = useRouter();
 const username = ref('');
 const password = ref('');
@@ -10,29 +11,27 @@ const showPassword = ref(false);
 const error = ref('');
 const loading = ref(false);
 const handleRegister = async () => {
- if (!username.value || !password.value) {
- error.value = '请填写用户名和密码';
- return;
- }
- if (password.value.length < 8) {
- error.value = '密码至少需要8个字符';
- return;
- }
- if (password.value !== confirmPassword.value) {
- error.value = '两次输入的密码不一致';
- return;
- }
- loading.value = true;
- try {
- await accountAPI.register(username.value, password.value);
- await router.push('/login');
- }
- catch (err) {
- error.value = '用户名已被注册';
- }
- finally {
- loading.value = false;
- }
+  if (!username.value || !password.value) {
+    error.value = '请填写用户名和密码';
+    return;
+  }
+  if (password.value.length < 8) {
+    error.value = '密码至少需要8个字符';
+    return;
+  }
+  if (password.value !== confirmPassword.value) {
+    error.value = '两次输入的密码不一致';
+    return;
+  }
+  loading.value = true;
+  try {
+    await accountAPI.register(username.value, password.value);
+    await router.push('/login');
+  } catch {
+    error.value = '用户名已被注册';
+  } finally {
+    loading.value = false;
+  }
 };
 </script>
 
@@ -50,10 +49,10 @@ const handleRegister = async () => {
       <div class="form-section">
         <div class="input-group">
           <User class="input-icon" :size="20" />
-          <input 
-            v-model="username" 
-            type="text" 
-            placeholder="用户名" 
+          <input
+            v-model="username"
+            type="text"
+            placeholder="用户名"
             class="input-field"
             @keyup.enter="handleRegister"
           />
@@ -61,10 +60,10 @@ const handleRegister = async () => {
 
         <div class="input-group">
           <Lock class="input-icon" :size="20" />
-          <input 
-            v-model="password" 
-            :type="showPassword ? 'text' : 'password'" 
-            placeholder="密码（至少8位）" 
+          <input
+            v-model="password"
+            :type="showPassword ? 'text' : 'password'"
+            placeholder="密码（至少8位）"
             class="input-field"
             @keyup.enter="handleRegister"
           />
@@ -76,10 +75,10 @@ const handleRegister = async () => {
 
         <div class="input-group">
           <Lock class="input-icon" :size="20" />
-          <input 
-            v-model="confirmPassword" 
-            :type="showPassword ? 'text' : 'password'" 
-            placeholder="确认密码" 
+          <input
+            v-model="confirmPassword"
+            :type="showPassword ? 'text' : 'password'"
+            placeholder="确认密码"
             class="input-field"
             @keyup.enter="handleRegister"
           />
@@ -87,11 +86,7 @@ const handleRegister = async () => {
 
         <p v-if="error" class="error-message">{{ error }}</p>
 
-        <button 
-          class="register-btn" 
-          :disabled="loading"
-          @click="handleRegister"
-        >
+        <button class="register-btn" :disabled="loading" @click="handleRegister">
           <span v-if="loading">注册中...</span>
           <span v-else>注册</span>
         </button>

@@ -2,7 +2,7 @@
 import { ref, nextTick, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import { streamAIChat } from '@/api/ai';
-import { ArrowLeft, Send, Sparkles, Square, Video } from 'lucide-vue-next';
+import { ArrowLeft, Send, Sparkles, Square, Video } from '@lucide/vue';
 
 interface ChatCard {
   video_id: number;
@@ -68,9 +68,9 @@ const send = async (preset?: string) => {
       },
       (event, data) => {
         if (event === 'meta') {
-          conversationId.value = data?.conversation_id || '';
+          conversationId.value = data?.conversation_id != null ? String(data.conversation_id) : '';
         } else if (event === 'cards') {
-          assistant.cards = data?.items || [];
+          assistant.cards = (data?.items as ChatCard[]) || [];
           assistant.keywords = data?.keywords || '';
         } else if (event === 'delta') {
           assistant.text += data?.text || '';
@@ -82,10 +82,10 @@ const send = async (preset?: string) => {
         }
         scrollToBottom();
       },
-      controller.signal,
+      controller.signal
     );
-  } catch (err: any) {
-    if (err?.name !== 'AbortError') {
+  } catch (err) {
+    if ((err as { name?: string })?.name !== 'AbortError') {
       assistant.error = 'AI 暂时不可用，请稍后重试';
     }
   } finally {
@@ -131,19 +131,12 @@ onBeforeUnmount(() => controller?.abort());
     </header>
 
     <main ref="listRef" class="chat-list">
-      <div
-        v-for="message in messages"
-        :key="message.id"
-        class="message"
-        :class="message.role"
-      >
+      <div v-for="message in messages" :key="message.id" class="message" :class="message.role">
         <div class="bubble">
           <p v-if="message.text" class="message-text">{{ message.text }}</p>
           <p v-else-if="message.streaming" class="typing">正在生成…</p>
 
-          <div v-if="message.keywords" class="keyword-chip">
-            检索词：{{ message.keywords }}
-          </div>
+          <div v-if="message.keywords" class="keyword-chip">检索词：{{ message.keywords }}</div>
 
           <div v-if="message.cards && message.cards.length > 0" class="card-list">
             <div
@@ -182,12 +175,7 @@ onBeforeUnmount(() => controller?.abort());
         </button>
       </div>
       <div class="input-bar">
-        <input
-          v-model="input"
-          type="text"
-          placeholder="描述你想看的视频…"
-          @keyup.enter="send()"
-        />
+        <input v-model="input" type="text" placeholder="描述你想看的视频…" @keyup.enter="send()" />
         <button v-if="controller" class="stop-btn" @click="stop">
           <Square :size="16" />
         </button>
@@ -319,7 +307,9 @@ onBeforeUnmount(() => controller?.abort());
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.06);
   cursor: pointer;
-  transition: border-color 0.2s ease, transform 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    transform 0.2s ease;
 }
 
 .video-card:hover {

@@ -1,28 +1,38 @@
 {
-  "name": "douyin-clone",
+  "name": "feedsystem-frontend",
   "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc && vite build",
+    "typecheck": "vue-tsc --noEmit",
     "preview": "vite preview",
+    "lint": "eslint . --max-warnings 0",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "axios": "^1.6.0",
-    "lucide-vue-next": "^0.294.0",
-    "pinia": "^2.1.7",
-    "vue": "^3.3.13",
-    "vue-router": "^4.2.5"
+    "@lucide/vue": "^1.96.0",
+    "axios": "^1.23.0",
+    "pinia": "^3.0.4",
+    "vue": "^3.5.48",
+    "vue-router": "^4.6.5"
   },
   "devDependencies": {
-    "@types/node": "^20.10.0",
-    "@vitejs/plugin-vue": "^4.5.1",
+    "@types/node": "^24.19.5",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vue/eslint-config-typescript": "^14.9.0",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-vue": "^10.14.0",
     "happy-dom": "^21.0.4",
-    "typescript": "^5.3.2",
-    "vite": "^5.0.8",
-    "vitest": "^2.1.9",
-    "vue-tsc": "^3.3.2"
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.2.7",
+    "vue-tsc": "^3.4.5"
   }
 }

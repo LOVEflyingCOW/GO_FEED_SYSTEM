@@ -1,91 +1,95 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
-import { useUserStore } from '@/stores/user'
-import { gameAPI } from '@/api'
-import type { Game } from '@/types'
-import { ArrowLeft, Gamepad2, Plus, Search, Trash2, Play, RefreshCw } from 'lucide-vue-next'
+import { ref, onMounted } from 'vue';
+import { errorMessage } from '@/composables/useToast';
+import { useRouter } from 'vue-router';
+import { useUserStore } from '@/stores/user';
+import { gameAPI } from '@/api';
+import type { Game } from '@/types';
+import { ArrowLeft, Gamepad2, Plus, Search, Trash2, Play, RefreshCw } from '@lucide/vue';
 
-const router = useRouter()
-const userStore = useUserStore()
+const router = useRouter();
+const userStore = useUserStore();
 
-type Tab = 'all' | 'mine'
-const activeTab = ref<Tab>('all')
+type Tab = 'all' | 'mine';
+const activeTab = ref<Tab>('all');
 
-const loading = ref(false)
-const toast = ref('')
-let toastTimer: ReturnType<typeof setTimeout> | null = null
+const loading = ref(false);
+const toast = ref('');
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 const showToast = (msg: string) => {
-  toast.value = msg
-  if (toastTimer) clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => { toast.value = '' }, 2500)
-}
+  toast.value = msg;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.value = '';
+  }, 2500);
+};
 
-const games = ref<Game[]>([])
-const myGames = ref<Game[]>([])
-const keyword = ref('')
+const games = ref<Game[]>([]);
+const myGames = ref<Game[]>([]);
+const keyword = ref('');
 
-const isBuiltin = (g: Game) => g.play_url.startsWith('builtin:')
+const isBuiltin = (g: Game) => g.play_url.startsWith('builtin:');
 
-const formatCount = (n: number) => (n >= 10000 ? (n / 10000).toFixed(1) + '万' : String(n))
+const formatCount = (n: number) => (n >= 10000 ? (n / 10000).toFixed(1) + '万' : String(n));
 
 const loadGames = async () => {
-  loading.value = true
+  loading.value = true;
   try {
-    const res = await gameAPI.listGames(1, 100, keyword.value.trim() || undefined)
-    games.value = res.games || []
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '加载游戏失败')
+    const res = await gameAPI.listGames(1, 100, keyword.value.trim() || undefined);
+    games.value = res.games || [];
+  } catch (err) {
+    showToast(errorMessage(err, '加载游戏失败'));
   } finally {
-    loading.value = false
+    loading.value = false;
   }
-}
+};
 
 const loadMyGames = async () => {
-  loading.value = true
+  loading.value = true;
   try {
-    const res = await gameAPI.listMyGames(1, 100)
-    myGames.value = res.games || []
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '加载我的游戏失败')
+    const res = await gameAPI.listMyGames(1, 100);
+    myGames.value = res.games || [];
+  } catch (err) {
+    showToast(errorMessage(err, '加载我的游戏失败'));
   } finally {
-    loading.value = false
+    loading.value = false;
   }
-}
+};
 
 const goPlay = (g: Game) => {
-  router.push(`/game/${g.id}/play`)
-}
+  router.push(`/game/${g.id}/play`);
+};
 
 const removeGame = async (g: Game) => {
-  if (!confirm(`确定删除「${g.title}」吗？`)) return
+  // eslint-disable-next-line no-alert -- 删除前必须让用户确认
+  if (!confirm(`确定删除「${g.title}」吗？`)) return;
   try {
-    await gameAPI.deleteGame(g.id)
-    showToast('已删除')
-    await loadMyGames()
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '删除失败')
+    await gameAPI.deleteGame(g.id);
+    showToast('已删除');
+    await loadMyGames();
+  } catch (err) {
+    showToast(errorMessage(err, '删除失败'));
   }
-}
+};
 
 const switchTab = (tab: Tab) => {
-  activeTab.value = tab
+  activeTab.value = tab;
   if (tab === 'all') {
-    loadGames()
+    loadGames();
   } else {
-    if (!userStore.isLoggedIn()) {
-      router.push('/login')
-      return
+    if (!userStore.isLoggedIn) {
+      router.push('/login');
+      return;
     }
-    loadMyGames()
+    loadMyGames();
   }
-}
+};
 
 onMounted(() => {
-  loadGames()
-  if (userStore.isLoggedIn()) loadMyGames()
-})
+  loadGames();
+  if (userStore.isLoggedIn) loadMyGames();
+});
 </script>
 
 <template>
@@ -101,19 +105,11 @@ onMounted(() => {
     </header>
 
     <nav class="game-tabs">
-      <button
-        class="game-tab"
-        :class="{ active: activeTab === 'all' }"
-        @click="switchTab('all')"
-      >
+      <button class="game-tab" :class="{ active: activeTab === 'all' }" @click="switchTab('all')">
         <Gamepad2 :size="16" />
         <span>全部游戏</span>
       </button>
-      <button
-        class="game-tab"
-        :class="{ active: activeTab === 'mine' }"
-        @click="switchTab('mine')"
-      >
+      <button class="game-tab" :class="{ active: activeTab === 'mine' }" @click="switchTab('mine')">
         <Plus :size="16" />
         <span>我的游戏</span>
       </button>
@@ -491,8 +487,14 @@ onMounted(() => {
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateX(-50%) translateY(8px); }
-  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
 }
 
 .loading-state {
@@ -515,7 +517,9 @@ onMounted(() => {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .empty-state {
@@ -527,7 +531,9 @@ onMounted(() => {
 }
 
 @media (min-width: 768px) {
-  .game-header, .game-tabs, .game-body {
+  .game-header,
+  .game-tabs,
+  .game-body {
     max-width: 720px;
     width: 100%;
     margin-left: auto;

@@ -1,7 +1,8 @@
-<script setup lang="ts">import { ref } from 'vue';
+<script setup lang="ts">
+import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUserStore } from '@/stores/user';
-import { User, Lock, Eye, EyeOff } from 'lucide-vue-next';
+import { User, Lock, Eye, EyeOff } from '@lucide/vue';
 const router = useRouter();
 const userStore = useUserStore();
 const username = ref('');
@@ -10,21 +11,19 @@ const showPassword = ref(false);
 const error = ref('');
 const loading = ref(false);
 const handleLogin = async () => {
- if (!username.value || !password.value) {
- error.value = '请输入用户名和密码';
- return;
- }
- loading.value = true;
- try {
- await userStore.login(username.value, password.value);
- await router.push('/');
- }
- catch (err) {
- error.value = '用户名或密码错误';
- }
- finally {
- loading.value = false;
- }
+  if (!username.value || !password.value) {
+    error.value = '请输入用户名和密码';
+    return;
+  }
+  loading.value = true;
+  try {
+    await userStore.login(username.value, password.value);
+    await router.push('/');
+  } catch {
+    error.value = '用户名或密码错误';
+  } finally {
+    loading.value = false;
+  }
 };
 </script>
 
@@ -42,10 +41,10 @@ const handleLogin = async () => {
       <div class="form-section">
         <div class="input-group">
           <User class="input-icon" :size="20" />
-          <input 
-            v-model="username" 
-            type="text" 
-            placeholder="用户名" 
+          <input
+            v-model="username"
+            type="text"
+            placeholder="用户名"
             class="input-field"
             @keyup.enter="handleLogin"
           />
@@ -53,10 +52,10 @@ const handleLogin = async () => {
 
         <div class="input-group">
           <Lock class="input-icon" :size="20" />
-          <input 
-            v-model="password" 
-            :type="showPassword ? 'text' : 'password'" 
-            placeholder="密码" 
+          <input
+            v-model="password"
+            :type="showPassword ? 'text' : 'password'"
+            placeholder="密码"
             class="input-field"
             @keyup.enter="handleLogin"
           />
@@ -68,11 +67,7 @@ const handleLogin = async () => {
 
         <p v-if="error" class="error-message">{{ error }}</p>
 
-        <button 
-          class="login-btn" 
-          :disabled="loading"
-          @click="handleLogin"
-        >
+        <button class="login-btn" :disabled="loading" @click="handleLogin">
           <span v-if="loading">登录中...</span>
           <span v-else>登录</span>
         </button>

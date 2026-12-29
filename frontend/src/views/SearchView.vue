@@ -3,15 +3,21 @@ import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { feedAPI, accountAPI, searchAPI } from '@/api';
 import { useUserStore } from '@/stores/user';
-import { Search, X, TrendingUp, User, Video } from 'lucide-vue-next';
+import type { FeedItem } from '@/types';
+import { Search, X, TrendingUp, User, Video } from '@lucide/vue';
 
 const router = useRouter();
 const userStore = useUserStore();
 const searchQuery = ref('');
 const searchHistory = ref<string[]>([]);
 const trendingTags = ref<{ keyword: string; count: string }[]>([]);
-const searchResults = ref<any[]>([]);
-const usersResults = ref<any[]>([]);
+const searchResults = ref<FeedItem[]>([]);
+interface UserResult {
+  id: number;
+  username: string;
+  avatar_url?: string;
+}
+const usersResults = ref<UserResult[]>([]);
 const isSearching = ref(false);
 const activeTab = ref<'video' | 'user'>('video');
 const suggestions = ref<string[]>([]);
@@ -21,9 +27,9 @@ let suggestTimer: number | undefined;
 const loadHotSearches = async () => {
   try {
     const response = await searchAPI.getHotSearches();
-    trendingTags.value = response.hot_searches.map(item => ({
+    trendingTags.value = response.hot_searches.map((item) => ({
       keyword: item.keyword,
-      count: item.count >= 10000 ? (item.count / 10000).toFixed(1) + 'w' : item.count.toString()
+      count: item.count >= 10000 ? (item.count / 10000).toFixed(1) + 'w' : item.count.toString(),
     }));
   } catch (err) {
     console.error('Failed to load hot searches:', err);
@@ -32,7 +38,7 @@ const loadHotSearches = async () => {
 };
 
 const loadSearchHistory = async () => {
-  if (!userStore.isLoggedIn()) {
+  if (!userStore.isLoggedIn) {
     searchHistory.value = [];
     return;
   }
@@ -47,29 +53,29 @@ const loadSearchHistory = async () => {
 
 const handleSearch = async () => {
   if (!searchQuery.value.trim()) return;
-  
+
   showSuggestions.value = false;
   suggestions.value = [];
   isSearching.value = true;
-  
+
   // 记录搜索历史（登录用户）
-  if (userStore.isLoggedIn()) {
+  if (userStore.isLoggedIn) {
     try {
       await searchAPI.recordSearch(searchQuery.value.trim());
     } catch (err) {
       console.error('Failed to record search:', err);
     }
   }
-  
+
   try {
     const [videoRes, userRes] = await Promise.all([
       feedAPI.search(searchQuery.value),
-      accountAPI.searchUsers(searchQuery.value, 10)
+      accountAPI.searchUsers(searchQuery.value, 10),
     ]);
-    
+
     const videoData = videoRes;
     const userData = userRes;
-    
+
     searchResults.value = videoData.items || [];
     usersResults.value = userData || [];
   } catch (err) {
@@ -102,7 +108,7 @@ const onSearchInput = () => {
       const res = await searchAPI.suggest(keyword);
       suggestions.value = res.suggestions || [];
       showSuggestions.value = suggestions.value.length > 0;
-    } catch (err) {
+    } catch {
       suggestions.value = [];
       showSuggestions.value = false;
     }
@@ -122,7 +128,7 @@ const selectTag = (tag: string) => {
 };
 
 const clearAllHistory = async () => {
-  if (!userStore.isLoggedIn()) return;
+  if (!userStore.isLoggedIn) return;
   try {
     await searchAPI.clearSearchHistory();
     searchHistory.value = [];
@@ -149,10 +155,10 @@ onMounted(() => {
     <header class="search-header">
       <div class="search-box">
         <Search :size="20" />
-        <input 
-          v-model="searchQuery" 
-          type="text" 
-          placeholder="搜索视频或用户" 
+        <input
+          v-model="searchQuery"
+          type="text"
+          placeholder="搜索视频或用户"
           class="search-input"
           @input="onSearchInput"
           @keyup.enter="handleSearch"
@@ -160,9 +166,7 @@ onMounted(() => {
         <button v-if="searchQuery" class="clear-btn" @click="clearSearch">
           <X :size="18" />
         </button>
-        <button v-if="searchQuery" class="search-btn" @click="handleSearch">
-          搜索
-        </button>
+        <button v-if="searchQuery" class="search-btn" @click="handleSearch">搜索</button>
       </div>
       <div v-if="showSuggestions" class="suggest-dropdown">
         <div
@@ -185,8 +189,8 @@ onMounted(() => {
             <h3>热门搜索</h3>
           </div>
           <div class="trending-list">
-            <div 
-              v-for="(item, index) in trendingTags" 
+            <div
+              v-for="(item, index) in trendingTags"
               :key="item.keyword"
               class="trending-item"
               @click="selectTag(item.keyword)"
@@ -204,9 +208,9 @@ onMounted(() => {
             <button class="clear-history" @click="clearAllHistory">清空</button>
           </div>
           <div class="history-tags">
-            <span 
-              v-for="tag in searchHistory" 
-              :key="tag" 
+            <span
+              v-for="tag in searchHistory"
+              :key="tag"
               class="history-tag"
               @click="selectTag(tag)"
             >
@@ -218,19 +222,15 @@ onMounted(() => {
 
       <div v-else class="search-results">
         <div class="tabs">
-          <button 
-            class="tab" 
+          <button
+            class="tab"
             :class="{ active: activeTab === 'video' }"
             @click="activeTab = 'video'"
           >
             <Video :size="18" />
             <span>视频</span>
           </button>
-          <button 
-            class="tab" 
-            :class="{ active: activeTab === 'user' }"
-            @click="activeTab = 'user'"
-          >
+          <button class="tab" :class="{ active: activeTab === 'user' }" @click="activeTab = 'user'">
             <User :size="18" />
             <span>用户</span>
           </button>
@@ -242,8 +242,8 @@ onMounted(() => {
         </div>
 
         <div v-else-if="activeTab === 'video'" class="results-list video-results">
-          <div 
-            v-for="result in searchResults" 
+          <div
+            v-for="result in searchResults"
             :key="result.video_id"
             class="video-result-item"
             @click="router.push(`/profile/${result.account_id}`)"
@@ -267,8 +267,8 @@ onMounted(() => {
         </div>
 
         <div v-else class="results-list user-results">
-          <div 
-            v-for="user in usersResults" 
+          <div
+            v-for="user in usersResults"
             :key="user.id"
             class="user-result-item"
             @click="router.push(`/profile/${user.id}`)"
@@ -510,7 +510,9 @@ onMounted(() => {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .loading-state p {

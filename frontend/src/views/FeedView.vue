@@ -5,9 +5,27 @@ import { useUserStore } from '@/stores/user';
 import { feedAPI, likeAPI, commentAPI, socialAPI, videoAPI } from '@/api';
 import { suggestCommentReply, reportProfileEvents } from '@/api/ai';
 import type { ProfileAction, ProfileEventInput } from '@/api/ai';
-import type { FeedItem } from '@/types';
+import type { Comment, FeedItem } from '@/types';
 import { isTypingTarget } from '@/utils/dom';
-import { Heart, MessageCircle, Send, Home, Search, PlusCircle, MessageCircle as MsgIcon, User, Flame, Users, Hash, Pause, Play, Store, Gamepad2, ShieldCheck, Sparkles } from 'lucide-vue-next';
+import {
+  Heart,
+  MessageCircle,
+  Send,
+  Home,
+  Search,
+  PlusCircle,
+  MessageCircle as MsgIcon,
+  User,
+  Flame,
+  Users,
+  Hash,
+  Pause,
+  Play,
+  Store,
+  Gamepad2,
+  ShieldCheck,
+  Sparkles,
+} from '@lucide/vue';
 
 const router = useRouter();
 const route = useRoute();
@@ -31,7 +49,14 @@ const feedType = ref<'hot' | 'latest' | 'following'>('hot');
 const showComments = ref(false);
 const newComment = ref('');
 const commentsVideoId = ref(0);
-const comments = ref<any[]>([]);
+// 评论按页加载：第一页 20 条，往下滚动点“加载更多”追加
+const comments = ref<Comment[]>([]);
+const commentsPage = ref(1);
+const commentsTotal = ref(0);
+const isLoadingComments = ref(false);
+const COMMENTS_PAGE_SIZE = 20;
+// 下一页的键集游标（最新 / 关注流）。没有时退回按条数的偏移量翻页
+let nextCursor = '';
 const highlightCommentId = ref(0);
 const aiReplyLoading = ref(0);
 
@@ -44,7 +69,7 @@ const newEventID = () => {
 
 // 画像上报失败不影响播放与互动，静默忽略即可
 const reportEvents = (events: ProfileEventInput[]) => {
-  if (!userStore.isLoggedIn() || events.length === 0) return;
+  if (!userStore.isLoggedIn || events.length === 0) return;
   reportProfileEvents(events).catch(() => {});
 };
 
@@ -54,12 +79,12 @@ const reportAction = (videoId: number, action: ProfileAction, durationMS = 0) =>
 
 // 只有当前视频作者能看到评论的「AI 回复」入口
 const isVideoOwner = computed(() => {
-  if (!userStore.isLoggedIn()) return false;
+  if (!userStore.isLoggedIn) return false;
   const item = allItems.value.find((video) => video.video_id === commentsVideoId.value);
   return !!item && item.account_id === userStore.accountId;
 });
 
-const suggestReply = async (comment: any) => {
+const suggestReply = async (comment: Comment) => {
   if (aiReplyLoading.value || !isVideoOwner.value) return;
   aiReplyLoading.value = comment.id;
   try {
@@ -90,31 +115,26 @@ const loadFeed = async (type: 'hot' | 'latest' | 'following', targetVideoId?: nu
         response = await feedAPI.getFollowing(0, 10);
         break;
     }
-    allItems.value = response.items.map((item: any) => ({
-      ...item,
-      is_liked: item.is_liked || false,
-      is_following: item.is_following || false
-    }));
+    nextCursor = response.next_cursor || '';
+    allItems.value = normalizeItems(response.items);
 
     // 首页曝光事件用于短期兴趣聚合，一次加载最多上报 20 条
     if (type === 'hot') {
-      reportEvents(allItems.value.slice(0, 20).map((item) => ({
-        event_id: newEventID(),
-        video_id: item.video_id,
-        action: 'impression' as ProfileAction,
-      })));
+      reportEvents(
+        allItems.value.slice(0, 20).map((item) => ({
+          event_id: newEventID(),
+          video_id: item.video_id,
+          action: 'impression' as ProfileAction,
+        }))
+      );
     }
-    
-    if (userStore.isLoggedIn()) {
-      await updateFollowStatus();
-    }
-    
+
     showEndTip.value = false;
-    
+
     if (allItems.value.length > 0) {
       // 如果有目标视频ID，找到并定位到该视频
       if (targetVideoId) {
-        const targetIndex = allItems.value.findIndex(item => item.video_id === targetVideoId);
+        const targetIndex = allItems.value.findIndex((item) => item.video_id === targetVideoId);
         if (targetIndex !== -1) {
           currentIndex.value = targetIndex;
         } else {
@@ -134,9 +154,17 @@ const loadFeed = async (type: 'hot' | 'latest' | 'following', targetVideoId?: nu
   }
 };
 
+// 关注、点赞状态由接口随每条视频一起返回（is_following / is_liked），这里只补默认值
+const normalizeItems = (items: FeedItem[]): FeedItem[] =>
+  items.map((item) => ({
+    ...item,
+    is_liked: item.is_liked || false,
+    is_following: item.is_following || false,
+  }));
+
 const findVideoById = async (videoId: number) => {
   try {
-    let cursor = 0;
+    let cursor: string | number = 0;
     const maxAttempts = 5;
     for (let i = 0; i < maxAttempts; i++) {
       let response;
@@ -146,57 +174,30 @@ const findVideoById = async (videoId: number) => {
           break;
         case 'latest':
           response = await feedAPI.getLatest(cursor, 10);
-          cursor += 10;
           break;
         case 'following':
           response = await feedAPI.getFollowing(cursor, 10);
-          cursor += 10;
           break;
       }
-      
-      const newItems = response.items
-        .filter((item: any) => !allItems.value.some(existing => existing.video_id === item.video_id))
-        .map((item: any) => ({
-          ...item,
-          is_liked: item.is_liked || false,
-          is_following: item.is_following || false
-        }));
-      
+      cursor =
+        response.next_cursor || (typeof cursor === 'number' ? cursor + 10 : allItems.value.length);
+
+      const newItems = normalizeItems(response.items).filter(
+        (item) => !allItems.value.some((existing) => existing.video_id === item.video_id)
+      );
+
       allItems.value = [...allItems.value, ...newItems];
-      
-      const targetIndex = allItems.value.findIndex(item => item.video_id === videoId);
+
+      const targetIndex = allItems.value.findIndex((item) => item.video_id === videoId);
       if (targetIndex !== -1) {
         currentIndex.value = targetIndex;
         return;
       }
-      
+
       if (newItems.length === 0) break;
     }
   } catch (err) {
     console.error('Failed to find video:', err);
-  }
-};
-
-const updateFollowStatus = async () => {
-  try {
-    const accountIds = [...new Set(allItems.value.map(item => item.account_id))];
-    const profilePromises = accountIds.map(id => 
-      socialAPI.getProfile(id).catch(() => null)
-    );
-    const profiles = await Promise.all(profilePromises);
-    
-    profiles.forEach((profile, index) => {
-      if (profile && profile.is_followed !== undefined) {
-        const accountId = accountIds[index];
-        allItems.value.forEach(item => {
-          if (item.account_id === accountId) {
-            item.is_following = profile.is_followed;
-          }
-        });
-      }
-    });
-  } catch (err) {
-    console.error('Failed to update follow status:', err);
   }
 };
 
@@ -205,38 +206,32 @@ const loadMore = async () => {
   isLoading.value = true;
   try {
     let response;
+    // 优先用服务端给的键集游标翻页：翻页期间有新视频插入也不会重复或漏掉
+    const cursor = nextCursor || allItems.value.length;
     switch (feedType.value) {
       case 'hot':
         response = await feedAPI.getHot(10);
         break;
       case 'latest':
-        response = await feedAPI.getLatest(allItems.value.length, 10);
+        response = await feedAPI.getLatest(cursor, 10);
         break;
       case 'following':
-        response = await feedAPI.getFollowing(allItems.value.length, 10);
+        response = await feedAPI.getFollowing(cursor, 10);
         break;
     }
-    
+    nextCursor = response.next_cursor || '';
+
     if (response.items && response.items.length > 0) {
-      const currentIds = new Set(allItems.value.map(item => item.video_id));
-      const newItems = response.items
-        .filter(item => !currentIds.has(item.video_id))
-        .map((item: any) => ({
-          ...item,
-          is_liked: item.is_liked || false,
-          is_following: item.is_following || false
-        }));
-      
+      const currentIds = new Set(allItems.value.map((item) => item.video_id));
+      const newItems = normalizeItems(response.items).filter(
+        (item) => !currentIds.has(item.video_id)
+      );
+
       if (newItems.length > 0) {
         allItems.value = [...allItems.value, ...newItems];
-        
-        if (userStore.isLoggedIn()) {
-          await updateFollowStatus();
-        }
-      } else {
-        hasMore.value = false;
       }
-    } else {
+    }
+    if (!response.has_more || response.items.length === 0) {
       hasMore.value = false;
     }
   } catch (err) {
@@ -248,24 +243,24 @@ const loadMore = async () => {
 };
 
 const handleLike = async (videoId: number) => {
-  if (!userStore.isLoggedIn()) {
+  if (!userStore.isLoggedIn) {
     router.push('/login');
     return;
   }
   try {
-    const items = allItems.value.filter(i => i.video_id === videoId);
+    const items = allItems.value.filter((i) => i.video_id === videoId);
     if (items.length === 0) return;
 
     const firstItem = items[0];
     if (firstItem.is_liked) {
       const response = await likeAPI.unlike(videoId);
-      items.forEach(item => {
+      items.forEach((item) => {
         item.like_count = response.like_count;
         item.is_liked = false;
       });
     } else {
       const response = await likeAPI.like(videoId);
-      items.forEach(item => {
+      items.forEach((item) => {
         item.like_count = response.like_count;
         item.is_liked = true;
       });
@@ -277,23 +272,23 @@ const handleLike = async (videoId: number) => {
 };
 
 const handleFollow = async (accountId: number) => {
-  if (!userStore.isLoggedIn()) {
+  if (!userStore.isLoggedIn) {
     router.push('/login');
     return;
   }
   try {
-    const items = allItems.value.filter(i => i.account_id === accountId);
+    const items = allItems.value.filter((i) => i.account_id === accountId);
     if (items.length === 0) return;
 
     const firstItem = items[0];
     if (firstItem.is_following) {
       await socialAPI.unfollow(accountId);
-      items.forEach(item => {
+      items.forEach((item) => {
         item.is_following = false;
       });
     } else {
       await socialAPI.follow(accountId);
-      items.forEach(item => {
+      items.forEach((item) => {
         item.is_following = true;
       });
     }
@@ -312,14 +307,44 @@ const closeComments = () => {
   showComments.value = false;
   newComment.value = '';
   comments.value = [];
+  commentsPage.value = 1;
+  commentsTotal.value = 0;
 };
 
-const loadComments = async (videoId: number, limit = 20, page = 1) => {
+const hasMoreComments = computed(() => comments.value.length < commentsTotal.value);
+
+const loadComments = async (videoId: number, limit = COMMENTS_PAGE_SIZE, page = 1) => {
   try {
     const response = await commentAPI.list(videoId, page, limit);
     comments.value = response.comments;
+    commentsTotal.value = response.total;
+    commentsPage.value = page;
   } catch (err) {
     console.error('Load comments error:', err);
+  }
+};
+
+// 追加下一页评论；正在加载或已经到底时不重复请求
+const loadMoreComments = async () => {
+  if (isLoadingComments.value || !hasMoreComments.value) return;
+  isLoadingComments.value = true;
+  try {
+    const response = await commentAPI.list(
+      commentsVideoId.value,
+      commentsPage.value + 1,
+      COMMENTS_PAGE_SIZE
+    );
+    const existing = new Set(comments.value.map((comment) => comment.id));
+    comments.value = [
+      ...comments.value,
+      ...response.comments.filter((comment) => !existing.has(comment.id)),
+    ];
+    commentsTotal.value = response.total;
+    commentsPage.value += 1;
+  } catch (err) {
+    console.error('Load more comments error:', err);
+  } finally {
+    isLoadingComments.value = false;
   }
 };
 
@@ -336,13 +361,13 @@ const openCommentsWithHighlight = async (videoId: number, commentId: number) => 
 };
 
 const submitComment = async () => {
-  if (!newComment.value.trim() || !userStore.isLoggedIn()) return;
+  if (!newComment.value.trim() || !userStore.isLoggedIn) return;
   try {
     await commentAPI.create(commentsVideoId.value, newComment.value);
     newComment.value = '';
     await loadComments(commentsVideoId.value);
     reportAction(commentsVideoId.value, 'comment');
-    const item = allItems.value.find(i => i.video_id === commentsVideoId.value);
+    const item = allItems.value.find((i) => i.video_id === commentsVideoId.value);
     if (item) {
       item.comment_count++;
     }
@@ -353,10 +378,13 @@ const submitComment = async () => {
 
 const handleVideoPlay = async (videoId: number) => {
   try {
-    await videoAPI.reportView(videoId);
-    const item = allItems.value.find(i => i.video_id === videoId);
-    if (item) {
-      item.view_count++;
+    const result = await videoAPI.reportView(videoId);
+    // 服务端按观众去重：同一观众短时间内反复观看只计一次，counted 为 false 时本地也不加
+    if (result?.counted) {
+      const item = allItems.value.find((i) => i.video_id === videoId);
+      if (item) {
+        item.view_count++;
+      }
     }
     reportAction(videoId, 'play');
   } catch (err) {
@@ -375,7 +403,7 @@ const pauseAllVideos = () => {
 const playCurrentVideo = () => {
   if (currentVideoId.value > 0) {
     pauseAllVideos();
-    
+
     const videos = document.querySelectorAll('.video-player');
     videos.forEach((video) => {
       const v = video as HTMLVideoElement;
@@ -397,7 +425,7 @@ const toggleCurrentVideo = () => {
     for (const video of videos) {
       const v = video as HTMLVideoElement;
       const dataId = v.getAttribute('data-video-id');
-      
+
       if (dataId === String(currentVideoId.value)) {
         if (v.paused) {
           v.play().catch(() => {});
@@ -418,13 +446,15 @@ const handleVideoClick = () => {
   toggleCurrentVideo();
 };
 
+const isNextVideo = (index: number) => index === currentIndex.value + 1;
+
 const goToNext = () => {
   if (currentIndex.value < allItems.value.length - 1) {
     currentIndex.value++;
     currentVideoId.value = allItems.value[currentIndex.value].video_id;
     showEndTip.value = false;
     nextTick(() => playCurrentVideo());
-    
+
     if (currentIndex.value >= allItems.value.length - 1 && hasMore.value) {
       tryLoadMore();
     }
@@ -453,9 +483,9 @@ const goToPrev = () => {
 
 const handleWheel = (e: WheelEvent) => {
   e.preventDefault();
-  
+
   if (allItems.value.length === 0) return;
-  
+
   if (e.deltaY > 0) {
     goToNext();
   } else if (e.deltaY < 0) {
@@ -477,12 +507,12 @@ const handleTouchMove = (e: TouchEvent) => {
 const handleTouchEnd = () => {
   if (!isTouching) return;
   isTouching = false;
-  
+
   if (allItems.value.length === 0) return;
-  
+
   const diff = touchCurrentY - touchStartY;
   const threshold = windowHeight.value * 0.2;
-  
+
   if (diff < -threshold) {
     if (currentIndex.value < allItems.value.length - 1) {
       goToNext();
@@ -568,14 +598,14 @@ onMounted(() => {
   if (!handled) {
     loadFeed('hot');
   }
-  
+
   window.addEventListener('resize', handleResize);
-  
+
   const handleKeydown = (e: KeyboardEvent) => {
     // 焦点在输入框里时，空格和方向键是用来打字和移动光标的，不能当成快捷键
     if (isTypingTarget(e.target)) return;
     if (allItems.value.length === 0) return;
-    
+
     if (e.key === 'ArrowDown') {
       goToNext();
     } else if (e.key === 'ArrowUp') {
@@ -585,9 +615,9 @@ onMounted(() => {
       toggleCurrentVideo();
     }
   };
-  
+
   window.addEventListener('keydown', handleKeydown);
-  
+
   onUnmounted(() => {
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('keydown', handleKeydown);
@@ -596,7 +626,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div 
+  <div
     class="feed-page"
     @touchstart="handleTouchStart"
     @touchmove="handleTouchMove"
@@ -604,19 +634,23 @@ onMounted(() => {
   >
     <header class="feed-header">
       <div class="header-left">
-        <button class="nav-btn" @click="loadFeed('hot')" :class="{ active: feedType === 'hot' }">
+        <button class="nav-btn" :class="{ active: feedType === 'hot' }" @click="loadFeed('hot')">
           <Flame :size="20" />
           <span>热门</span>
         </button>
-        <button class="nav-btn" @click="loadFeed('latest')" :class="{ active: feedType === 'latest' }">
+        <button
+          class="nav-btn"
+          :class="{ active: feedType === 'latest' }"
+          @click="loadFeed('latest')"
+        >
           <Hash :size="20" />
           <span>最新</span>
         </button>
-        <button 
-          v-if="userStore.isLoggedIn()" 
-          class="nav-btn" 
-          @click="loadFeed('following')" 
+        <button
+          v-if="userStore.isLoggedIn"
+          class="nav-btn"
           :class="{ active: feedType === 'following' }"
+          @click="loadFeed('following')"
         >
           <Users :size="20" />
           <span>关注</span>
@@ -644,26 +678,23 @@ onMounted(() => {
       <p>暂无视频</p>
     </div>
 
-    <div 
-      v-else 
-      class="feed-container" 
-      @wheel.prevent="handleWheel"
-    >
+    <div v-else class="feed-container" @wheel.prevent="handleWheel">
       <div class="video-stack">
-        <div 
-          v-for="entry in renderedItems" 
+        <div
+          v-for="entry in renderedItems"
           :key="entry.item.video_id"
           class="video-card"
-          :class="{ 
-            'active': isCurrentVideo(entry.index),
-            'above': entry.index < currentIndex,
-            'below': entry.index > currentIndex
+          :class="{
+            active: isCurrentVideo(entry.index),
+            above: entry.index < currentIndex,
+            below: entry.index > currentIndex,
           }"
         >
           <div class="video-wrapper" @click="handleVideoClick">
-            <video 
+            <!-- 只加载当前和下一条视频，其余只显示封面图 -->
+            <video
               v-if="isCurrentVideo(entry.index)"
-              :src="entry.item.video_url" 
+              :src="entry.item.video_url"
               class="video-player current-video"
               :data-video-id="entry.item.video_id"
               loop
@@ -672,12 +703,21 @@ onMounted(() => {
               preload="auto"
               :poster="entry.item.cover_url"
             ></video>
-            <div 
-              v-else 
-              class="video-poster" 
+            <video
+              v-else-if="isNextVideo(entry.index)"
+              :src="entry.item.video_url"
+              class="video-player preload-video"
+              :data-video-id="entry.item.video_id"
+              muted
+              playsinline
+              preload="auto"
+            ></video>
+            <div
+              v-else
+              class="video-poster"
               :style="{ backgroundImage: `url(${entry.item.cover_url})` }"
             ></div>
-            
+
             <div v-if="showPlayButton && isCurrentVideo(entry.index)" class="play-button-overlay">
               <button class="play-pause-btn" @click.stop="toggleCurrentVideo">
                 <Play v-if="!isPlaying" :size="48" />
@@ -687,22 +727,22 @@ onMounted(() => {
           </div>
 
           <div class="video-sidebar">
-            <button 
-              class="sidebar-btn avatar-btn" 
+            <button
+              class="sidebar-btn avatar-btn"
               @click.stop="router.push(`/profile/${entry.item.account_id}`)"
             >
-              <img 
-                v-if="entry.item.avatar_url" 
-                :src="entry.item.avatar_url" 
-                class="avatar" 
+              <img
+                v-if="entry.item.avatar_url"
+                :src="entry.item.avatar_url"
+                class="avatar"
                 :alt="entry.item.username"
                 loading="lazy"
               />
               <div v-else class="avatar-placeholder">{{ entry.item.username.charAt(0) }}</div>
             </button>
             <p class="username">{{ entry.item.username }}</p>
-            <button 
-              class="sidebar-btn follow-btn" 
+            <button
+              class="sidebar-btn follow-btn"
               :class="{ following: entry.item.is_following }"
               @click.stop="handleFollow(entry.item.account_id)"
             >
@@ -715,7 +755,10 @@ onMounted(() => {
                 <span>{{ formatNumber(entry.item.like_count) }}</span>
               </button>
 
-              <button class="sidebar-btn action-btn" @click.stop="openComments(entry.item.video_id)">
+              <button
+                class="sidebar-btn action-btn"
+                @click.stop="openComments(entry.item.video_id)"
+              >
                 <MessageCircle :size="28" />
                 <span>{{ formatNumber(entry.item.comment_count) }}</span>
               </button>
@@ -727,7 +770,12 @@ onMounted(() => {
               <h3 class="video-title">{{ entry.item.title }}</h3>
               <p class="video-description">{{ entry.item.description }}</p>
               <div class="video-tags">
-                <span v-for="tag in entry.item.tags.split(',').filter(t => t.trim())" :key="tag" class="video-tag">#{{ tag }}</span>
+                <span
+                  v-for="tag in entry.item.tags.split(',').filter((t) => t.trim())"
+                  :key="tag"
+                  class="video-tag"
+                  >#{{ tag }}</span
+                >
               </div>
             </div>
             <div class="view-count">
@@ -736,17 +784,20 @@ onMounted(() => {
           </div>
         </div>
       </div>
-      
+
       <div v-if="isLoading && hasMore && currentIndex >= allItems.length - 1" class="loading-more">
         <div class="loading-spinner-small"></div>
         <span>加载更多...</span>
       </div>
-      
+
       <div v-if="showEndTip" class="end-message">
         <span>没有更多视频了</span>
       </div>
-      
-      <div v-if="!isLoading && !showEndTip && currentIndex >= allItems.length - 1 && !hasMore" class="end-tip">
+
+      <div
+        v-if="!isLoading && !showEndTip && currentIndex >= allItems.length - 1 && !hasMore"
+        class="end-tip"
+      >
         <span>已经到底啦~</span>
       </div>
     </div>
@@ -775,11 +826,22 @@ onMounted(() => {
         <MsgIcon :size="24" />
         <span>消息</span>
       </button>
-      <button class="nav-item" @click="userStore.isLoggedIn() ? router.push(`/profile/${userStore.accountId}`) : router.push('/login')">
+      <button
+        class="nav-item"
+        @click="
+          userStore.isLoggedIn
+            ? router.push(`/profile/${userStore.accountId}`)
+            : router.push('/login')
+        "
+      >
         <User :size="24" />
         <span>我</span>
       </button>
-      <button v-if="userStore.isAdmin()" class="nav-item admin-btn" @click="router.push('/admin/moderation')">
+      <button
+        v-if="userStore.isAdmin"
+        class="nav-item admin-btn"
+        @click="router.push('/admin/moderation')"
+      >
         <ShieldCheck :size="24" />
         <span>审核</span>
       </button>
@@ -792,11 +854,11 @@ onMounted(() => {
           <button class="close-btn" @click="closeComments">✕</button>
         </div>
         <div class="comments-list">
-          <div 
-            v-for="comment in comments" 
-            :key="comment.id" 
-            class="comment-item"
+          <div
+            v-for="comment in comments"
             :id="`comment-${comment.id}`"
+            :key="comment.id"
+            class="comment-item"
             :class="{ 'highlight-comment': comment.id === highlightCommentId }"
           >
             <div class="comment-avatar">{{ comment.username?.charAt(0) || '?' }}</div>
@@ -820,12 +882,22 @@ onMounted(() => {
           <div v-if="comments.length === 0" class="no-comments">
             <p>暂无评论，快来抢沙发吧~</p>
           </div>
+          <button
+            v-else-if="hasMoreComments"
+            class="load-more-comments"
+            :disabled="isLoadingComments"
+            @click="loadMoreComments"
+          >
+            {{
+              isLoadingComments ? '加载中…' : `加载更多评论（${comments.length}/${commentsTotal}）`
+            }}
+          </button>
         </div>
         <div class="comments-input">
-          <input 
-            v-model="newComment" 
-            type="text" 
-            placeholder="说点什么..." 
+          <input
+            v-model="newComment"
+            type="text"
+            placeholder="说点什么..."
             class="comment-input"
             @keyup.enter="submitComment"
           />
@@ -880,7 +952,8 @@ onMounted(() => {
   transition: background 0.3s;
 }
 
-.nav-btn:hover, .nav-btn.active {
+.nav-btn:hover,
+.nav-btn.active {
   background: rgba(255, 255, 255, 0.1);
 }
 
@@ -1283,7 +1356,9 @@ onMounted(() => {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .comments-modal {
@@ -1435,5 +1510,27 @@ onMounted(() => {
     left: 50%;
     transform: translateX(-50%);
   }
+}
+.preload-video {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.load-more-comments {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  margin: 4px 0 8px;
+  border: none;
+  background: transparent;
+  color: #fe2c55;
+  font-size: 13px;
+  cursor: pointer;
+}
+.load-more-comments:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 </style>

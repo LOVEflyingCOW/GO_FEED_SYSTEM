@@ -3,35 +3,88 @@ import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useUserStore } from '@/stores/user';
 import { messageAPI, accountAPI } from '@/api';
-import { ArrowLeft, Send, MoreVertical, User, Search, X, MessageCircle, AlertCircle } from 'lucide-vue-next';
+import type { VideoMessage } from '@/types';
+import {
+  ArrowLeft,
+  Send,
+  MoreVertical,
+  User,
+  Search,
+  X,
+  MessageCircle,
+  AlertCircle,
+} from '@lucide/vue';
 
 const router = useRouter();
 const route = useRoute();
 const userStore = useUserStore();
 
-const conversations = ref<any[]>([]);
+interface Conversation {
+  id: number;
+  name: string;
+  avatar?: string;
+  last_message: string;
+  unread: number;
+  time: string;
+  updated_at?: string;
+}
+
+// 消息条目既可能来自接口（带 created_at），也可能是本地刚发出的（带 time / isMe）
+interface ChatMessage {
+  id: number;
+  sender_id: number;
+  sender_name?: string;
+  content: string;
+  is_read?: boolean;
+  created_at?: string;
+  time?: string;
+  isMe?: boolean;
+}
+
+type VideoMessageItem = VideoMessage & { time: string };
+
+interface UserSearchResult {
+  id: number;
+  username: string;
+  avatar_url?: string;
+}
+
+// SSE 推送的私信通知：content 是对方发送的文本
+interface SseNotification {
+  type: string;
+  from_id: number;
+  from?: string;
+  content: string;
+}
+
+const conversations = ref<Conversation[]>([]);
 // 会话列表接口是否加载失败：为 true 时显示错误提示和重试按钮，而不是让人误以为没有消息
 const conversationsError = ref(false);
-const messages = ref<any[]>([]);
+const messages = ref<ChatMessage[]>([]);
 const currentConversation = ref<number | null>(null);
 const showVideoMessages = ref(false);
-const videoMessages = ref<any[]>([]);
+const videoMessages = ref<VideoMessageItem[]>([]);
 const videoUnread = ref(0);
 const newMessage = ref('');
 const showSearch = ref(false);
 const searchQuery = ref('');
-const searchResults = ref<any[]>([]);
+const searchResults = ref<UserSearchResult[]>([]);
 const isLoading = ref(false);
 const messagesContainer = ref<HTMLElement | null>(null);
 const sseStatus = ref<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('disconnected');
 
 const sseStatusText = computed(() => {
   switch (sseStatus.value) {
-    case 'connecting': return '连接中';
-    case 'connected': return '实时';
-    case 'reconnecting': return '重连中';
-    case 'disconnected': return '已断开';
-    default: return '';
+    case 'connecting':
+      return '连接中';
+    case 'connected':
+      return '实时';
+    case 'reconnecting':
+      return '重连中';
+    case 'disconnected':
+      return '已断开';
+    default:
+      return '';
   }
 });
 
@@ -40,7 +93,7 @@ const scrollToBottom = async (smooth = false) => {
   if (messagesContainer.value) {
     messagesContainer.value.scrollTo({
       top: messagesContainer.value.scrollHeight,
-      behavior: smooth ? 'smooth' : 'auto'
+      behavior: smooth ? 'smooth' : 'auto',
     });
   }
 };
@@ -52,7 +105,7 @@ const getCacheKey = () => {
 const loadConversations = async () => {
   try {
     console.log('Loading conversations...');
-    
+
     // 先从本地缓存加载会话列表（按用户隔离）
     const cacheKey = getCacheKey();
     const cachedConversations = localStorage.getItem(cacheKey);
@@ -61,9 +114,9 @@ const loadConversations = async () => {
         const parsed = JSON.parse(cachedConversations);
         if (Array.isArray(parsed)) {
           // 从缓存加载后，重新计算时间显示
-          conversations.value = parsed.map((conv: any) => ({
+          conversations.value = parsed.map((conv: Conversation) => ({
             ...conv,
-            time: conv.updated_at ? formatTime(conv.updated_at) : '刚刚'
+            time: conv.updated_at ? formatTime(conv.updated_at) : '刚刚',
           }));
           console.log('Loaded conversations from cache:', conversations.value.length, 'items');
         }
@@ -74,27 +127,27 @@ const loadConversations = async () => {
     } else {
       conversations.value = [];
     }
-    
+
     // 如果用户未登录，只显示缓存数据
-    if (!userStore.isLoggedIn()) {
+    if (!userStore.isLoggedIn) {
       console.log('User not logged in, using cached conversations only');
       return;
     }
-    
+
     // 然后从API获取最新数据
     const response = await messageAPI.getConversations();
     conversationsError.value = false;
 
     if (response && Array.isArray(response)) {
       // 服务端是唯一的事实来源：返回空列表就清空显示和缓存，不保留过期的本地数据
-      const newConversations = response.map((conv: any) => ({
+      const newConversations: Conversation[] = response.map((conv) => ({
         id: conv.user_id,
         name: conv.username,
         avatar: conv.avatar_url,
         last_message: conv.last_message,
         unread: conv.unread_count || 0,
         time: conv.updated_at ? formatTime(conv.updated_at) : '刚刚',
-        updated_at: conv.updated_at
+        updated_at: conv.updated_at,
       }));
 
       conversations.value = newConversations;
@@ -103,9 +156,9 @@ const loadConversations = async () => {
       // 保存到本地缓存（按用户隔离）
       localStorage.setItem(cacheKey, JSON.stringify(newConversations));
     }
-  } catch (err: any) {
+  } catch (err) {
     // 加载失败时保留缓存的数据可供查看，但要明确告诉用户列表可能不是最新的
-    console.error('Failed to load conversations:', err.response?.data || err);
+    console.error('Failed to load conversations:', err);
     conversationsError.value = true;
   }
 };
@@ -117,90 +170,113 @@ const updateConversationsCache = () => {
 
 const formatTime = (timeStr: string) => {
   if (!timeStr) return '刚刚';
-  
+
   // 尝试解析ISO格式时间，处理可能的时区问题
   const date = new Date(timeStr);
-  
+
   // 检查是否解析成功（Invalid Date）
   if (isNaN(date.getTime())) {
     console.warn('Invalid date string:', timeStr);
     return '刚刚';
   }
-  
+
   const now = new Date();
   const diff = now.getTime() - date.getTime();
   const minutes = Math.floor(diff / 60000);
   const hours = Math.floor(diff / 3600000);
   const days = Math.floor(diff / 86400000);
-  
-  console.log('formatTime debug:', { timeStr, date: date.toISOString(), now: now.toISOString(), diff, minutes, hours, days });
-  
+
+  console.log('formatTime debug:', {
+    timeStr,
+    date: date.toISOString(),
+    now: now.toISOString(),
+    diff,
+    minutes,
+    hours,
+    days,
+  });
+
   if (minutes < 1) return '刚刚';
   if (minutes < 60) return minutes + '分钟前';
   if (hours < 24) return hours + '小时前';
   if (days < 7) return days + '天前';
   if (days < 30) return Math.floor(days / 7) + '周前';
-  
+
   // 超过30天显示日期
   return date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
 };
 
 const initSSE = () => {
-  if (!userStore.isLoggedIn()) return;
-  
-  const token = localStorage.getItem('token');
-  if (!token) return;
-  
+  if (!userStore.isLoggedIn) return;
+
+  if (!localStorage.getItem('token')) return;
+
+  // 重连退避：1s、2s、4s……最长 30s；连上一次后归零，避免服务端故障时被反复重试打爆
+  let retryDelay = 1000;
+  const maxRetryDelay = 30000;
+  const scheduleReconnect = () => {
+    if (!abortController) return; // 已经主动关闭
+    sseStatus.value = 'disconnected';
+    reconnectTimer = window.setTimeout(connectSSE, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, maxRetryDelay);
+  };
+
   const connectSSE = async () => {
+    // 每次重连都取最新的 token：期间可能已经刷新过
+    const token = localStorage.getItem('token');
+    if (!token) return;
     abortController = new AbortController();
+    const signal = abortController.signal;
     sseStatus.value = hasConnectedOnce ? 'reconnecting' : 'connecting';
-    
+
     try {
       const response = await fetch('/api/v1/sse', {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'text/event-stream'
+          Authorization: `Bearer ${token}`,
+          Accept: 'text/event-stream',
         },
         credentials: 'include',
-        signal: abortController.signal
+        signal,
       });
-      
+
       if (!response.ok) {
-        console.error('SSE connection failed:', response.status);
-        sseStatus.value = 'disconnected';
-        setTimeout(connectSSE, 3000);
+        // 401 说明登录态已失效，由拦截器负责跳转；其它状态码按退避重试
+        if (response.status === 401) {
+          sseStatus.value = 'disconnected';
+          return;
+        }
+        console.warn('SSE connection failed:', response.status);
+        scheduleReconnect();
         return;
       }
-      
+
       const reader = response.body?.getReader();
       if (!reader) {
-        console.error('Failed to get reader');
-        sseStatus.value = 'disconnected';
-        setTimeout(connectSSE, 3000);
+        console.warn('SSE response has no body');
+        scheduleReconnect();
         return;
       }
-      
+
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
-      
+
       sseStatus.value = 'connected';
       hasConnectedOnce = true;
-      console.log('SSE connected');
-      
+      retryDelay = 1000;
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
-          console.log('SSE connection closed');
-          sseStatus.value = 'disconnected';
-          setTimeout(connectSSE, 3000);
+          // 服务端正常关掉了连接（如重启），按退避重连
+          scheduleReconnect();
           break;
         }
-        
+
         buffer += decoder.decode(value, { stream: true });
         const messages = buffer.split('\n\n');
         buffer = messages.pop() || '';
-        
+
         for (const message of messages) {
           if (message.includes('data:')) {
             try {
@@ -213,7 +289,6 @@ const initSSE = () => {
                 }
               }
               if (jsonStr) {
-                console.log('Received SSE message:', jsonStr);
                 const data = JSON.parse(jsonStr);
                 if (data.type === 'message') {
                   handleNewMessage(data);
@@ -228,42 +303,44 @@ const initSSE = () => {
         }
       }
     } catch (err) {
-      console.error('SSE error:', err);
-      sseStatus.value = 'disconnected';
-      setTimeout(connectSSE, 3000);
+      // 离开页面时主动 abort 也会走到这里，这不是故障，不记日志也不重连
+      if (signal.aborted) return;
+      console.warn('SSE connection error:', err);
+      scheduleReconnect();
     }
   };
-  
+
   connectSSE();
 };
 
-const handleNewMessage = (notification: any) => {
+const handleNewMessage = (notification: SseNotification) => {
   const fromId = notification.from_id;
   const content = notification.content;
   const now = new Date();
   const nowStr = now.toISOString();
-  
+
   // 更新消息列表（对重连重放做幂等去重）
   if (currentConversation.value === fromId) {
     const lastMsg = messages.value[messages.value.length - 1];
-    const isDuplicate = lastMsg && !lastMsg.isMe && lastMsg.sender_id === fromId && lastMsg.content === content;
-    
+    const isDuplicate =
+      lastMsg && !lastMsg.isMe && lastMsg.sender_id === fromId && lastMsg.content === content;
+
     if (!isDuplicate) {
       messages.value.push({
         id: Date.now(),
         sender_id: fromId,
         content: content,
         time: now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-        isMe: false
+        isMe: false,
       });
-      
+
       // 如果正在当前聊天窗口，平滑滚动到底部
       scrollToBottom(true);
     }
   }
-  
+
   // 更新会话列表（同样做幂等去重，避免重连导致未读数重复累加）
-  const existingConv = conversations.value.find(c => c.id === fromId);
+  const existingConv = conversations.value.find((c) => c.id === fromId);
   if (existingConv) {
     const isDuplicateConv = existingConv.last_message === content;
     existingConv.last_message = content;
@@ -281,32 +358,37 @@ const handleNewMessage = (notification: any) => {
       last_message: content,
       unread: 1,
       time: formatTime(nowStr),
-      updated_at: nowStr
+      updated_at: nowStr,
     });
   }
-  
+
   // 更新缓存
   updateConversationsCache();
 };
 
 let abortController: AbortController | null = null;
 let hasConnectedOnce = false;
+// 等待重连的定时器，离开页面时要清掉
+let reconnectTimer: number | null = null;
 
 const closeSSE = () => {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   if (abortController) {
     abortController.abort();
     abortController = null;
-    sseStatus.value = 'disconnected';
-    console.log('SSE disconnected');
   }
+  sseStatus.value = 'disconnected';
 };
 
 const openChatWithUser = async (userId: number) => {
   try {
     const userData = await accountAPI.getAccount(userId);
     const userName = userData.username;
-    
-    const existingConv = conversations.value.find(c => c.id === userId);
+
+    const existingConv = conversations.value.find((c) => c.id === userId);
     if (existingConv) {
       selectConversation(userId);
     } else {
@@ -316,7 +398,7 @@ const openChatWithUser = async (userId: number) => {
         avatar: userData.avatar_url || '',
         last_message: '',
         time: '刚刚',
-        unread: 0
+        unread: 0,
       });
       updateConversationsCache();
       selectConversation(userId);
@@ -338,23 +420,23 @@ const loadMessages = async (otherId: number) => {
 
 const selectConversation = (id: number) => {
   currentConversation.value = id;
-  
+
   // 清除未读计数
-  const conv = conversations.value.find(c => c.id === id);
+  const conv = conversations.value.find((c) => c.id === id);
   if (conv) {
     conv.unread = 0;
     updateConversationsCache();
   }
-  
+
   loadMessages(id);
 };
 
 const loadVideoMessages = async () => {
   try {
     const response = await messageAPI.getVideoMessages(1, 50);
-    videoMessages.value = response.messages.map((msg: any) => ({
+    videoMessages.value = response.messages.map((msg) => ({
       ...msg,
-      time: msg.created_at ? formatTime(msg.created_at) : '刚刚'
+      time: msg.created_at ? formatTime(msg.created_at) : '刚刚',
     }));
     videoUnread.value = response.unread_count || 0;
   } catch (err) {
@@ -362,7 +444,7 @@ const loadVideoMessages = async () => {
   }
 };
 
-const openVideoMessage = async (msg: any) => {
+const openVideoMessage = async (msg: VideoMessageItem) => {
   if (!msg.is_read) {
     try {
       await messageAPI.markVideoMessageAsRead(msg.id);
@@ -373,7 +455,7 @@ const openVideoMessage = async (msg: any) => {
     }
   }
 
-  const query: any = { video_id: msg.video_id };
+  const query: Record<string, string | number> = { video_id: msg.video_id };
   if (msg.comment_id) {
     query.comment_id = msg.comment_id;
   }
@@ -387,25 +469,25 @@ const backToConversations = () => {
 
 const sendMessage = async () => {
   if (!newMessage.value.trim() || !currentConversation.value) return;
-  
+
   try {
     const now = new Date();
     const nowStr = now.toISOString();
-    
+
     await messageAPI.send(currentConversation.value, newMessage.value);
     messages.value.push({
       id: Date.now(),
       sender_id: userStore.accountId,
       content: newMessage.value,
       time: now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-      isMe: true
+      isMe: true,
     });
-    
+
     // 发送消息后滚动到底部
     await scrollToBottom();
-    
+
     // 更新会话列表中的最后一条消息
-    const convIndex = conversations.value.findIndex(c => c.id === currentConversation.value);
+    const convIndex = conversations.value.findIndex((c) => c.id === currentConversation.value);
     if (convIndex !== -1) {
       conversations.value[convIndex].last_message = newMessage.value;
       conversations.value[convIndex].time = formatTime(nowStr);
@@ -413,11 +495,11 @@ const sendMessage = async () => {
       // 将该会话移到列表顶部
       const conv = conversations.value.splice(convIndex, 1)[0];
       conversations.value.unshift(conv);
-      
+
       // 更新缓存
       updateConversationsCache();
     }
-    
+
     newMessage.value = '';
   } catch (err) {
     console.error('Send message error:', err);
@@ -437,7 +519,7 @@ const loadSearchHistory = () => {
       } else {
         searchHistory.value = [];
       }
-    } catch (e) {
+    } catch {
       searchHistory.value = [];
     }
   }
@@ -447,24 +529,24 @@ const loadSearchHistory = () => {
 // 去重搜索历史（保持顺序，最新的在前）
 const deduplicateSearchHistory = (history: string[]): string[] => {
   if (!history || history.length === 0) return [];
-  
+
   const seen = new Map<string, string>(); // key: lowercase, value: original
-  
+
   // 遍历历史记录，保留最新的（后面的会覆盖前面的）
   for (const item of history) {
     const trimmed = item.trim();
     const lower = trimmed.toLowerCase();
     seen.set(lower, trimmed); // 后面的会覆盖前面的，保持最新的
   }
-  
+
   // 反转以保持最新的在前
   const result = Array.from(seen.values()).reverse();
-  
+
   // 只保留前10条
   if (result.length > 10) {
     return result.slice(0, 10);
   }
-  
+
   return result;
 };
 
@@ -477,37 +559,37 @@ const saveSearchHistory = () => {
 
 const addSearchHistory = (query: string) => {
   if (!query.trim()) return;
-  
+
   const trimmedQuery = query.trim();
   console.log('addSearchHistory - query:', trimmedQuery, 'before:', [...searchHistory.value]);
-  
+
   // 立即去重一次
   searchHistory.value = deduplicateSearchHistory(searchHistory.value);
-  
+
   // 检查是否已经存在
   const exists = searchHistory.value.some(
-    item => item.toLowerCase() === trimmedQuery.toLowerCase()
+    (item) => item.toLowerCase() === trimmedQuery.toLowerCase()
   );
-  
+
   console.log('addSearchHistory - exists:', exists);
-  
+
   // 如果已存在，先删除
   if (exists) {
     searchHistory.value = searchHistory.value.filter(
-      item => item.toLowerCase() !== trimmedQuery.toLowerCase()
+      (item) => item.toLowerCase() !== trimmedQuery.toLowerCase()
     );
     console.log('addSearchHistory - after filter:', [...searchHistory.value]);
   }
-  
+
   // 添加到开头
   searchHistory.value.unshift(trimmedQuery);
   console.log('addSearchHistory - after unshift:', [...searchHistory.value]);
-  
+
   // 只保留最近10条记录
   if (searchHistory.value.length > 10) {
     searchHistory.value = searchHistory.value.slice(0, 10);
   }
-  
+
   // 保存到本地存储
   saveSearchHistory();
 };
@@ -520,26 +602,26 @@ const clearSearchHistory = () => {
 let searchTimeout: number | null = null;
 
 const searchUsers = async (addToHistory = true) => {
-    if (!searchQuery.value.trim()) {
-      searchResults.value = [];
-      return;
-    }
-    
-    // 只有非历史记录点击时才添加到搜索历史
-    if (addToHistory) {
-      addSearchHistory(searchQuery.value);
-    }
-    
-    isLoading.value = true;
-    try {
-      const response = await accountAPI.searchUsers(searchQuery.value, 20);
-      searchResults.value = response;
-    } catch (err) {
-      console.error('Search users error:', err);
-    } finally {
-      isLoading.value = false;
-    }
-  };
+  if (!searchQuery.value.trim()) {
+    searchResults.value = [];
+    return;
+  }
+
+  // 只有非历史记录点击时才添加到搜索历史
+  if (addToHistory) {
+    addSearchHistory(searchQuery.value);
+  }
+
+  isLoading.value = true;
+  try {
+    const response = await accountAPI.searchUsers(searchQuery.value, 20);
+    searchResults.value = response;
+  } catch (err) {
+    console.error('Search users error:', err);
+  } finally {
+    isLoading.value = false;
+  }
+};
 
 const debouncedSearch = () => {
   if (searchTimeout) {
@@ -559,7 +641,7 @@ const handleSearchKeydown = (e: KeyboardEvent) => {
 };
 
 const startChat = (userId: number, userName: string) => {
-  const existingConv = conversations.value.find(c => c.id === userId);
+  const existingConv = conversations.value.find((c) => c.id === userId);
   if (existingConv) {
     selectConversation(userId);
   } else {
@@ -569,7 +651,7 @@ const startChat = (userId: number, userName: string) => {
       avatar: '',
       last_message: '',
       time: '刚刚',
-      unread: 0
+      unread: 0,
     });
     updateConversationsCache();
     selectConversation(userId);
@@ -649,7 +731,13 @@ onUnmounted(() => {
           <ArrowLeft :size="24" />
         </button>
         <h1 class="message-title">消息</h1>
-        <button class="video-msg-btn" @click="showVideoMessages = true; loadVideoMessages()">
+        <button
+          class="video-msg-btn"
+          @click="
+            showVideoMessages = true;
+            loadVideoMessages();
+          "
+        >
           <MessageCircle :size="24" />
         </button>
         <button class="search-btn" @click="showSearch = !showSearch">
@@ -660,10 +748,10 @@ onUnmounted(() => {
       <div v-if="showSearch" class="search-box-container">
         <div class="search-box">
           <Search :size="20" />
-          <input 
-            v-model="searchQuery" 
-            type="text" 
-            placeholder="搜索用户..." 
+          <input
+            v-model="searchQuery"
+            type="text"
+            placeholder="搜索用户..."
             class="search-input"
             @input="debouncedSearch"
             @keydown="handleSearchKeydown"
@@ -672,19 +760,19 @@ onUnmounted(() => {
             <X :size="18" />
           </button>
         </div>
-        
+
         <div v-if="searchResults.length > 0" class="search-results">
-          <div 
-            v-for="user in searchResults" 
+          <div
+            v-for="user in searchResults"
             :key="user.id"
             class="search-item"
             @click="startChat(user.id, user.username)"
           >
             <div class="user-avatar-container">
-              <img 
-                v-if="user.avatar_url" 
-                :src="user.avatar_url" 
-                class="user-avatar-img" 
+              <img
+                v-if="user.avatar_url"
+                :src="user.avatar_url"
+                class="user-avatar-img"
                 :alt="user.username"
               />
               <User v-else :size="24" />
@@ -692,17 +780,20 @@ onUnmounted(() => {
             <span class="user-name">{{ user.username }}</span>
           </div>
         </div>
-        
+
         <div v-else-if="!searchQuery && searchHistory.length > 0" class="search-history">
           <div class="history-header">
             <span class="history-title">历史搜索</span>
             <button class="clear-history-btn" @click="clearSearchHistory">清除</button>
           </div>
-          <div 
-            v-for="(item, index) in searchHistory" 
+          <div
+            v-for="(item, index) in searchHistory"
             :key="index"
             class="history-item"
-            @click="searchQuery = item; searchUsers(false)"
+            @click="
+              searchQuery = item;
+              searchUsers(false);
+            "
           >
             <Search :size="16" />
             <span>{{ item }}</span>
@@ -717,19 +808,14 @@ onUnmounted(() => {
           <button class="retry-btn" @click="loadConversations">重试</button>
         </div>
 
-        <div 
-          v-for="conv in conversations" 
+        <div
+          v-for="conv in conversations"
           :key="conv.id"
           class="conversation-item"
           @click="selectConversation(conv.id)"
         >
           <div class="conv-avatar">
-            <img 
-              v-if="conv.avatar" 
-              :src="conv.avatar" 
-              class="conv-avatar-img" 
-              :alt="conv.name"
-            />
+            <img v-if="conv.avatar" :src="conv.avatar" class="conv-avatar-img" :alt="conv.name" />
             <User v-else :size="24" />
           </div>
           <div class="conv-info">
@@ -742,12 +828,13 @@ onUnmounted(() => {
           <div v-if="conv.unread > 0" class="unread-badge">{{ conv.unread }}</div>
         </div>
 
-        <div v-if="conversations.length === 0 && !showSearch && !conversationsError" class="empty-state">
+        <div
+          v-if="conversations.length === 0 && !showSearch && !conversationsError"
+          class="empty-state"
+        >
           <User :size="48" />
           <p>暂无消息</p>
-          <button class="start-chat-btn" @click="showSearch = true">
-            搜索用户开始聊天
-          </button>
+          <button class="start-chat-btn" @click="showSearch = true">搜索用户开始聊天</button>
         </div>
       </div>
     </div>
@@ -758,7 +845,9 @@ onUnmounted(() => {
           <ArrowLeft :size="24" />
         </button>
         <div class="chat-title">
-          <span class="chat-name">{{ conversations.find(c => c.id === currentConversation)?.name }}</span>
+          <span class="chat-name">{{
+            conversations.find((c) => c.id === currentConversation)?.name
+          }}</span>
           <span class="sse-status" :class="sseStatus">{{ sseStatusText }}</span>
         </div>
         <button class="more-btn">
@@ -766,16 +855,18 @@ onUnmounted(() => {
         </button>
       </header>
 
-      <div class="messages-container" ref="messagesContainer">
-        <div 
-          v-for="msg in messages" 
+      <div ref="messagesContainer" class="messages-container">
+        <div
+          v-for="msg in messages"
           :key="msg.id"
           class="message-item"
           :class="{ 'is-me': msg.sender_id === userStore.accountId }"
         >
           <div class="message-content">
             <p>{{ msg.content }}</p>
-            <span class="message-time">{{ msg.created_at ? formatTime(msg.created_at) : (msg.time || '刚刚') }}</span>
+            <span class="message-time">{{
+              msg.created_at ? formatTime(msg.created_at) : msg.time || '刚刚'
+            }}</span>
           </div>
         </div>
 
@@ -785,10 +876,10 @@ onUnmounted(() => {
       </div>
 
       <div class="input-container">
-        <input 
-          v-model="newMessage" 
-          type="text" 
-          placeholder="输入消息..." 
+        <input
+          v-model="newMessage"
+          type="text"
+          placeholder="输入消息..."
           class="message-input"
           @keyup.enter="sendMessage"
         />
@@ -805,7 +896,8 @@ onUnmounted(() => {
   min-height: 100vh;
   background: linear-gradient(180deg, #0f0f0f 0%, #1a1a2e 100%);
   color: #fff;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 
 .conversation-list {
@@ -829,7 +921,8 @@ onUnmounted(() => {
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
-.back-btn, .search-btn {
+.back-btn,
+.search-btn {
   background: rgba(255, 255, 255, 0.1);
   border: none;
   color: #fff;
@@ -839,7 +932,9 @@ onUnmounted(() => {
   transition: all 0.2s ease;
 }
 
-.back-btn:hover, .search-btn:hover, .video-msg-btn:hover {
+.back-btn:hover,
+.search-btn:hover,
+.video-msg-btn:hover {
   background: rgba(255, 255, 255, 0.15);
   transform: scale(1.05);
 }

@@ -1,108 +1,111 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
-import { useUserStore } from '@/stores/user'
-import { mallAPI } from '@/api'
-import type { Product, Order } from '@/types'
-import { ArrowLeft, Store, Package, ShoppingBag, Plus, Search, RefreshCw } from 'lucide-vue-next'
+import { ref, onMounted } from 'vue';
+import { errorMessage } from '@/composables/useToast';
+import { useRouter } from 'vue-router';
+import { useUserStore } from '@/stores/user';
+import { mallAPI } from '@/api';
+import type { Product, Order } from '@/types';
+import { ArrowLeft, Store, Package, ShoppingBag, Plus, Search, RefreshCw } from '@lucide/vue';
 
-const router = useRouter()
-const userStore = useUserStore()
+const router = useRouter();
+const userStore = useUserStore();
 
-type Tab = 'market' | 'mine' | 'orders'
-const activeTab = ref<Tab>('market')
+type Tab = 'market' | 'mine' | 'orders';
+const activeTab = ref<Tab>('market');
 
-const loading = ref(false)
-const toast = ref('')
-let toastTimer: ReturnType<typeof setTimeout> | null = null
+const loading = ref(false);
+const toast = ref('');
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 const showToast = (msg: string) => {
-  toast.value = msg
-  if (toastTimer) clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => { toast.value = '' }, 2500)
-}
+  toast.value = msg;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.value = '';
+  }, 2500);
+};
 
-const formatPrice = (v: number) => '¥' + v.toLocaleString('zh-CN')
+const formatPrice = (v: number) => '¥' + v.toLocaleString('zh-CN');
 
 const formatTime = (timeStr: string) => {
-  if (!timeStr) return ''
-  const d = new Date(timeStr)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
+  if (!timeStr) return '';
+  const d = new Date(timeStr);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
 
 const orderStatusText: Record<string, string> = {
   pending_payment: '待支付',
   paid: '已支付',
   cancelled: '已取消',
-  timeout_closed: '已超时关闭'
-}
+  timeout_closed: '已超时关闭',
+};
 
 const orderStatusClass: Record<string, string> = {
   pending_payment: 'status-pending',
   paid: 'status-paid',
   cancelled: 'status-cancelled',
-  timeout_closed: 'status-closed'
-}
+  timeout_closed: 'status-closed',
+};
 
 // ---------- 商品市场 ----------
-const products = ref<Product[]>([])
-const keyword = ref('')
+const products = ref<Product[]>([]);
+const keyword = ref('');
 
 const loadProducts = async () => {
-  loading.value = true
+  loading.value = true;
   try {
-    const res = await mallAPI.listProducts(1, 100, keyword.value.trim() || undefined)
-    products.value = res.products || []
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '加载商品失败')
+    const res = await mallAPI.listProducts(1, 100, keyword.value.trim() || undefined);
+    products.value = res.products || [];
+  } catch (err) {
+    showToast(errorMessage(err, '加载商品失败'));
   } finally {
-    loading.value = false
+    loading.value = false;
   }
-}
+};
 
 // ---------- 我的商品 ----------
-const myProducts = ref<Product[]>([])
-const showProductForm = ref(false)
-const editingProduct = ref<Product | null>(null)
-const productForm = ref({ title: '', description: '', price: 0, stock: 0 })
+const myProducts = ref<Product[]>([]);
+const showProductForm = ref(false);
+const editingProduct = ref<Product | null>(null);
+const productForm = ref({ title: '', description: '', price: 0, stock: 0 });
 
 const loadMyProducts = async () => {
-  loading.value = true
+  loading.value = true;
   try {
-    const res = await mallAPI.listMyProducts(1, 100)
-    myProducts.value = res.products || []
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '加载我的商品失败')
+    const res = await mallAPI.listMyProducts(1, 100);
+    myProducts.value = res.products || [];
+  } catch (err) {
+    showToast(errorMessage(err, '加载我的商品失败'));
   } finally {
-    loading.value = false
+    loading.value = false;
   }
-}
+};
 
 const openCreateProduct = () => {
-  editingProduct.value = null
-  productForm.value = { title: '', description: '', price: 0, stock: 0 }
-  showProductForm.value = true
-}
+  editingProduct.value = null;
+  productForm.value = { title: '', description: '', price: 0, stock: 0 };
+  showProductForm.value = true;
+};
 
 const openEditProduct = (p: Product) => {
-  editingProduct.value = p
+  editingProduct.value = p;
   productForm.value = {
     title: p.title,
     description: p.description || '',
     price: p.price,
-    stock: p.stock
-  }
-  showProductForm.value = true
-}
+    stock: p.stock,
+  };
+  showProductForm.value = true;
+};
 
 const submitProduct = async () => {
   if (!productForm.value.title.trim()) {
-    showToast('请输入商品标题')
-    return
+    showToast('请输入商品标题');
+    return;
   }
   if (productForm.value.price < 0 || productForm.value.stock < 0) {
-    showToast('价格和库存不能为负数')
-    return
+    showToast('价格和库存不能为负数');
+    return;
   }
   try {
     if (editingProduct.value) {
@@ -110,138 +113,138 @@ const submitProduct = async () => {
         title: productForm.value.title,
         description: productForm.value.description,
         price: productForm.value.price,
-        stock: productForm.value.stock
-      })
-      showToast('商品已更新')
+        stock: productForm.value.stock,
+      });
+      showToast('商品已更新');
     } else {
       await mallAPI.createProduct({
         title: productForm.value.title,
         description: productForm.value.description,
         price: productForm.value.price,
-        stock: productForm.value.stock
-      })
-      showToast('商品已上架')
+        stock: productForm.value.stock,
+      });
+      showToast('商品已上架');
     }
-    showProductForm.value = false
-    await Promise.all([loadMyProducts(), loadProducts()])
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '保存商品失败')
+    showProductForm.value = false;
+    await Promise.all([loadMyProducts(), loadProducts()]);
+  } catch (err) {
+    showToast(errorMessage(err, '保存商品失败'));
   }
-}
+};
 
 const toggleProductStatus = async (p: Product) => {
-  const next = p.status === 'on_sale' ? 'off_sale' : 'on_sale'
+  const next = p.status === 'on_sale' ? 'off_sale' : 'on_sale';
   try {
-    await mallAPI.updateProduct(p.id, { status: next })
-    showToast(next === 'on_sale' ? '已上架' : '已下架')
-    await loadMyProducts()
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '操作失败')
+    await mallAPI.updateProduct(p.id, { status: next });
+    showToast(next === 'on_sale' ? '已上架' : '已下架');
+    await loadMyProducts();
+  } catch (err) {
+    showToast(errorMessage(err, '操作失败'));
   }
-}
+};
 
 // ---------- 购买 ----------
-const showBuy = ref(false)
-const buyProduct = ref<Product | null>(null)
-const buyQuantity = ref(1)
+const showBuy = ref(false);
+const buyProduct = ref<Product | null>(null);
+const buyQuantity = ref(1);
 
 const openBuy = (p: Product) => {
-  buyProduct.value = p
-  buyQuantity.value = 1
-  showBuy.value = true
-}
+  buyProduct.value = p;
+  buyQuantity.value = 1;
+  showBuy.value = true;
+};
 
 const genIdempotencyKey = () => {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return crypto.randomUUID()
+    return crypto.randomUUID();
   }
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+};
 
 const submitOrder = async () => {
-  if (!buyProduct.value) return
+  if (!buyProduct.value) return;
   if (buyQuantity.value < 1 || buyQuantity.value > buyProduct.value.stock) {
-    showToast('购买数量不合法')
-    return
+    showToast('购买数量不合法');
+    return;
   }
   try {
     await mallAPI.createOrder({
       product_id: buyProduct.value.id,
       quantity: buyQuantity.value,
-      idempotency_key: genIdempotencyKey()
-    })
-    showBuy.value = false
-    showToast('下单成功，请尽快支付')
-    await Promise.all([loadProducts(), loadMyOrders()])
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '下单失败')
+      idempotency_key: genIdempotencyKey(),
+    });
+    showBuy.value = false;
+    showToast('下单成功，请尽快支付');
+    await Promise.all([loadProducts(), loadMyOrders()]);
+  } catch (err) {
+    showToast(errorMessage(err, '下单失败'));
   }
-}
+};
 
 // ---------- 订单 ----------
-const orderSub = ref<'buyer' | 'seller'>('buyer')
-const buyerOrders = ref<Order[]>([])
-const sellerOrders = ref<Order[]>([])
+const orderSub = ref<'buyer' | 'seller'>('buyer');
+const buyerOrders = ref<Order[]>([]);
+const sellerOrders = ref<Order[]>([]);
 
 const loadMyOrders = async () => {
   try {
-    const res = await mallAPI.listMyOrders(1, 100)
-    buyerOrders.value = res.orders || []
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '加载我的订单失败')
+    const res = await mallAPI.listMyOrders(1, 100);
+    buyerOrders.value = res.orders || [];
+  } catch (err) {
+    showToast(errorMessage(err, '加载我的订单失败'));
   }
-}
+};
 
 const loadSalesOrders = async () => {
   try {
-    const res = await mallAPI.listSalesOrders(1, 100)
-    sellerOrders.value = res.orders || []
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '加载销售订单失败')
+    const res = await mallAPI.listSalesOrders(1, 100);
+    sellerOrders.value = res.orders || [];
+  } catch (err) {
+    showToast(errorMessage(err, '加载销售订单失败'));
   }
-}
+};
 
 const payOrder = async (o: Order) => {
   try {
-    await mallAPI.payOrder(o.id)
-    showToast('支付成功')
-    await loadMyOrders()
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '支付失败')
+    await mallAPI.payOrder(o.id);
+    showToast('支付成功');
+    await loadMyOrders();
+  } catch (err) {
+    showToast(errorMessage(err, '支付失败'));
   }
-}
+};
 
 const cancelOrder = async (o: Order) => {
   try {
-    await mallAPI.cancelOrder(o.id)
-    showToast('订单已取消')
-    await loadMyOrders()
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '取消失败')
+    await mallAPI.cancelOrder(o.id);
+    showToast('订单已取消');
+    await loadMyOrders();
+  } catch (err) {
+    showToast(errorMessage(err, '取消失败'));
   }
-}
+};
 
 // ---------- 页面初始化 ----------
 onMounted(() => {
-  if (!userStore.isLoggedIn()) {
-    router.push('/login')
-    return
+  if (!userStore.isLoggedIn) {
+    router.push('/login');
+    return;
   }
-  loadProducts()
-  loadMyProducts()
-  loadMyOrders()
-  loadSalesOrders()
-})
+  loadProducts();
+  loadMyProducts();
+  loadMyOrders();
+  loadSalesOrders();
+});
 
 const switchTab = (tab: Tab) => {
-  activeTab.value = tab
-  if (tab === 'market') loadProducts()
-  else if (tab === 'mine') loadMyProducts()
+  activeTab.value = tab;
+  if (tab === 'market') loadProducts();
+  else if (tab === 'mine') loadMyProducts();
   else if (tab === 'orders') {
-    loadMyOrders()
-    loadSalesOrders()
+    loadMyOrders();
+    loadSalesOrders();
   }
-}
+};
 </script>
 
 <template>
@@ -258,11 +261,11 @@ const switchTab = (tab: Tab) => {
 
     <nav class="mall-tabs">
       <button
-        v-for="tab in ([
+        v-for="tab in [
           { key: 'market', label: '商品市场', icon: Store },
           { key: 'mine', label: '我的商品', icon: Package },
-          { key: 'orders', label: '订单', icon: ShoppingBag }
-        ] as const)"
+          { key: 'orders', label: '订单', icon: ShoppingBag },
+        ] as const"
         :key="tab.key"
         class="mall-tab"
         :class="{ active: activeTab === tab.key }"
@@ -306,11 +309,7 @@ const switchTab = (tab: Tab) => {
                 <span class="product-stock">库存 {{ p.stock }}</span>
               </div>
             </div>
-            <button
-              class="buy-btn"
-              :disabled="p.stock <= 0"
-              @click="openBuy(p)"
-            >
+            <button class="buy-btn" :disabled="p.stock <= 0" @click="openBuy(p)">
               {{ p.stock <= 0 ? '已售罄' : '购买' }}
             </button>
           </div>
@@ -361,12 +360,16 @@ const switchTab = (tab: Tab) => {
             class="order-subtab"
             :class="{ active: orderSub === 'buyer' }"
             @click="orderSub = 'buyer'"
-          >我购买的</button>
+          >
+            我购买的
+          </button>
           <button
             class="order-subtab"
             :class="{ active: orderSub === 'seller' }"
             @click="orderSub = 'seller'"
-          >我卖出的</button>
+          >
+            我卖出的
+          </button>
         </div>
 
         <template v-if="orderSub === 'buyer'">
@@ -381,7 +384,7 @@ const switchTab = (tab: Tab) => {
                   {{ orderStatusText[o.status] || o.status }}
                 </span>
               </div>
-              <div class="order-item" v-for="it in o.items" :key="it.id">
+              <div v-for="it in o.items" :key="it.id" class="order-item">
                 <span class="order-item-title">{{ it.title }}</span>
                 <span class="order-item-qty">x{{ it.quantity }}</span>
                 <span class="order-item-price">{{ formatPrice(it.price) }}</span>
@@ -410,7 +413,7 @@ const switchTab = (tab: Tab) => {
                   {{ orderStatusText[o.status] || o.status }}
                 </span>
               </div>
-              <div class="order-item" v-for="it in o.items" :key="it.id">
+              <div v-for="it in o.items" :key="it.id" class="order-item">
                 <span class="order-item-title">{{ it.title }}</span>
                 <span class="order-item-qty">x{{ it.quantity }}</span>
                 <span class="order-item-price">{{ formatPrice(it.price) }}</span>
@@ -430,10 +433,27 @@ const switchTab = (tab: Tab) => {
       <div class="modal-card">
         <h3>{{ editingProduct ? '编辑商品' : '上架商品' }}</h3>
         <input v-model="productForm.title" type="text" placeholder="商品标题" class="form-input" />
-        <textarea v-model="productForm.description" placeholder="商品描述（可选）" class="form-textarea" rows="3"></textarea>
+        <textarea
+          v-model="productForm.description"
+          placeholder="商品描述（可选）"
+          class="form-textarea"
+          rows="3"
+        ></textarea>
         <div class="form-row">
-          <input v-model.number="productForm.price" type="number" min="0" placeholder="价格" class="form-input" />
-          <input v-model.number="productForm.stock" type="number" min="0" placeholder="库存" class="form-input" />
+          <input
+            v-model.number="productForm.price"
+            type="number"
+            min="0"
+            placeholder="价格"
+            class="form-input"
+          />
+          <input
+            v-model.number="productForm.stock"
+            type="number"
+            min="0"
+            placeholder="库存"
+            class="form-input"
+          />
         </div>
         <div class="modal-actions">
           <button class="mini-btn" @click="showProductForm = false">取消</button>
@@ -453,7 +473,13 @@ const switchTab = (tab: Tab) => {
         </div>
         <div class="form-row">
           <label class="form-label">数量</label>
-          <input v-model.number="buyQuantity" type="number" min="1" :max="buyProduct.stock" class="form-input" />
+          <input
+            v-model.number="buyQuantity"
+            type="number"
+            min="1"
+            :max="buyProduct.stock"
+            class="form-input"
+          />
         </div>
         <div class="modal-actions">
           <button class="mini-btn" @click="showBuy = false">取消</button>
@@ -770,10 +796,22 @@ const switchTab = (tab: Tab) => {
   border-radius: 12px;
 }
 
-.status-pending { background: rgba(255, 159, 10, 0.15); color: #ff9f0a; }
-.status-paid { background: rgba(53, 199, 89, 0.15); color: #35c759; }
-.status-cancelled { background: rgba(255, 255, 255, 0.08); color: #aaa; }
-.status-closed { background: rgba(255, 69, 58, 0.12); color: #ff453a; }
+.status-pending {
+  background: rgba(255, 159, 10, 0.15);
+  color: #ff9f0a;
+}
+.status-paid {
+  background: rgba(53, 199, 89, 0.15);
+  color: #35c759;
+}
+.status-cancelled {
+  background: rgba(255, 255, 255, 0.08);
+  color: #aaa;
+}
+.status-closed {
+  background: rgba(255, 69, 58, 0.12);
+  color: #ff453a;
+}
 
 .order-item {
   display: flex;
@@ -936,8 +974,14 @@ const switchTab = (tab: Tab) => {
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateX(-50%) translateY(8px); }
-  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
 }
 
 .loading-state {
@@ -960,7 +1004,9 @@ const switchTab = (tab: Tab) => {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .empty-state {
@@ -972,7 +1018,9 @@ const switchTab = (tab: Tab) => {
 }
 
 @media (min-width: 768px) {
-  .mall-header, .mall-tabs, .mall-body {
+  .mall-header,
+  .mall-tabs,
+  .mall-body {
     max-width: 720px;
     width: 100%;
     margin-left: auto;

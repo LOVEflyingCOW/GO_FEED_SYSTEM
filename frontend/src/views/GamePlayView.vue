@@ -1,288 +1,291 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { useUserStore } from '@/stores/user'
-import { gameAPI } from '@/api'
-import type { Game, LeaderboardEntry } from '@/types'
-import { ArrowLeft, Trophy, RotateCcw, Play, RefreshCw } from 'lucide-vue-next'
-import { isTypingTarget } from '@/utils/dom'
+import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { errorMessage } from '@/composables/useToast';
+import { useRoute, useRouter } from 'vue-router';
+import { useUserStore } from '@/stores/user';
+import { gameAPI } from '@/api';
+import type { Game, LeaderboardEntry } from '@/types';
+import { ArrowLeft, Trophy, RotateCcw, Play, RefreshCw } from '@lucide/vue';
+import { isTypingTarget } from '@/utils/dom';
 
-const route = useRoute()
-const router = useRouter()
-const userStore = useUserStore()
+const route = useRoute();
+const router = useRouter();
+const userStore = useUserStore();
 
-const gameId = Number(route.params.id)
+const gameId = Number(route.params.id);
 
-const loading = ref(true)
-const game = ref<Game | null>(null)
-const toast = ref('')
-let toastTimer: ReturnType<typeof setTimeout> | null = null
+const loading = ref(true);
+const game = ref<Game | null>(null);
+const toast = ref('');
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 const showToast = (msg: string) => {
-  toast.value = msg
-  if (toastTimer) clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => { toast.value = '' }, 2500)
-}
+  toast.value = msg;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.value = '';
+  }, 2500);
+};
 
-const isBuiltin = computed(() => game.value?.play_url.startsWith('builtin:') ?? false)
+const isBuiltin = computed(() => game.value?.play_url.startsWith('builtin:') ?? false);
 
-const CELL = 20
-const COLS = 20
-const ROWS = 20
-const W = COLS * CELL
-const H = ROWS * CELL
+const CELL = 20;
+const COLS = 20;
+const ROWS = 20;
+const W = COLS * CELL;
+const H = ROWS * CELL;
 
-type Point = { x: number; y: number }
+type Point = { x: number; y: number };
 
-const canvasRef = ref<HTMLCanvasElement | null>(null)
-const snake = ref<Point[]>([])
-const dir = ref<Point>({ x: 1, y: 0 })
-const nextDir = ref<Point>({ x: 1, y: 0 })
-const food = ref<Point>({ x: 10, y: 10 })
-const score = ref(0)
-const bestScore = ref(0)
-const gameRunning = ref(false)
-const gameOver = ref(false)
-const submitted = ref(false)
-const myRank = ref(0)
+const canvasRef = ref<HTMLCanvasElement | null>(null);
+const snake = ref<Point[]>([]);
+const dir = ref<Point>({ x: 1, y: 0 });
+const nextDir = ref<Point>({ x: 1, y: 0 });
+const food = ref<Point>({ x: 10, y: 10 });
+const score = ref(0);
+const bestScore = ref(0);
+const gameRunning = ref(false);
+const gameOver = ref(false);
+const submitted = ref(false);
+const myRank = ref(0);
 
-let loopTimer: ReturnType<typeof setInterval> | null = null
-let touchStart: Point | null = null
+let loopTimer: ReturnType<typeof setInterval> | null = null;
+let touchStart: Point | null = null;
 
-const leaderboard = ref<LeaderboardEntry[]>([])
-const leaderboardLoading = ref(false)
+const leaderboard = ref<LeaderboardEntry[]>([]);
+const leaderboardLoading = ref(false);
 
 const loadLeaderboard = async () => {
-  leaderboardLoading.value = true
+  leaderboardLoading.value = true;
   try {
-    const res = await gameAPI.getLeaderboard(gameId, 20)
-    leaderboard.value = res.leaderboard || []
+    const res = await gameAPI.getLeaderboard(gameId, 20);
+    leaderboard.value = res.leaderboard || [];
   } catch {
-    leaderboard.value = []
+    leaderboard.value = [];
   } finally {
-    leaderboardLoading.value = false
+    leaderboardLoading.value = false;
   }
-}
+};
 
 const refreshLeaderboard = () => {
-  if (leaderboardLoading.value) return
-  loadLeaderboard()
-}
+  if (leaderboardLoading.value) return;
+  loadLeaderboard();
+};
 
 const resetGame = () => {
   snake.value = [
     { x: 9, y: 10 },
     { x: 8, y: 10 },
-    { x: 7, y: 10 }
-  ]
-  dir.value = { x: 1, y: 0 }
-  nextDir.value = { x: 1, y: 0 }
-  score.value = 0
-  gameOver.value = false
-  gameRunning.value = false
-  submitted.value = false
-  myRank.value = 0
-  spawnFood()
-  draw()
-}
+    { x: 7, y: 10 },
+  ];
+  dir.value = { x: 1, y: 0 };
+  nextDir.value = { x: 1, y: 0 };
+  score.value = 0;
+  gameOver.value = false;
+  gameRunning.value = false;
+  submitted.value = false;
+  myRank.value = 0;
+  spawnFood();
+  draw();
+};
 
 const spawnFood = () => {
-  let p: Point
+  let p: Point;
   do {
-    p = { x: Math.floor(Math.random() * COLS), y: Math.floor(Math.random() * ROWS) }
-  } while (snake.value.some(s => s.x === p.x && s.y === p.y))
-  food.value = p
-}
+    p = { x: Math.floor(Math.random() * COLS), y: Math.floor(Math.random() * ROWS) };
+  } while (snake.value.some((s) => s.x === p.x && s.y === p.y));
+  food.value = p;
+};
 
 const draw = () => {
-  const canvas = canvasRef.value
-  if (!canvas) return
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
+  const canvas = canvasRef.value;
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
 
-  ctx.fillStyle = '#111318'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.fillStyle = '#111318';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.03)'
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
   for (let x = 0; x < COLS; x++) {
     for (let y = 0; y < ROWS; y++) {
-      ctx.fillRect(x * CELL, y * CELL, CELL - 1, CELL - 1)
+      ctx.fillRect(x * CELL, y * CELL, CELL - 1, CELL - 1);
     }
   }
 
-  ctx.fillStyle = '#ff2d55'
-  ctx.fillRect(food.value.x * CELL + 2, food.value.y * CELL + 2, CELL - 4, CELL - 4)
+  ctx.fillStyle = '#ff2d55';
+  ctx.fillRect(food.value.x * CELL + 2, food.value.y * CELL + 2, CELL - 4, CELL - 4);
 
   snake.value.forEach((s, i) => {
-    ctx.fillStyle = i === 0 ? '#35c759' : '#2bb24c'
-    ctx.fillRect(s.x * CELL + 1, s.y * CELL + 1, CELL - 2, CELL - 2)
-  })
-}
+    ctx.fillStyle = i === 0 ? '#35c759' : '#2bb24c';
+    ctx.fillRect(s.x * CELL + 1, s.y * CELL + 1, CELL - 2, CELL - 2);
+  });
+};
 
 const startLoop = () => {
-  stopLoop()
-  loopTimer = setInterval(tick, 130)
-}
+  stopLoop();
+  loopTimer = setInterval(tick, 130);
+};
 
 const stopLoop = () => {
   if (loopTimer) {
-    clearInterval(loopTimer)
-    loopTimer = null
+    clearInterval(loopTimer);
+    loopTimer = null;
   }
-}
+};
 
 const startGame = () => {
-  resetGame()
-  gameRunning.value = true
-  startLoop()
-}
+  resetGame();
+  gameRunning.value = true;
+  startLoop();
+};
 
 const endGame = () => {
-  if (!gameRunning.value) return
-  gameRunning.value = false
-  gameOver.value = true
-  stopLoop()
-  saveBest()
-  submitScore()
-}
+  if (!gameRunning.value) return;
+  gameRunning.value = false;
+  gameOver.value = true;
+  stopLoop();
+  saveBest();
+  submitScore();
+};
 
 const tick = () => {
-  dir.value = nextDir.value
-  const head = snake.value[0]
-  const nx = head.x + dir.value.x
-  const ny = head.y + dir.value.y
+  dir.value = nextDir.value;
+  const head = snake.value[0];
+  const nx = head.x + dir.value.x;
+  const ny = head.y + dir.value.y;
 
   if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) {
-    endGame()
-    return
+    endGame();
+    return;
   }
-  if (snake.value.some(s => s.x === nx && s.y === ny)) {
-    endGame()
-    return
+  if (snake.value.some((s) => s.x === nx && s.y === ny)) {
+    endGame();
+    return;
   }
 
-  snake.value.unshift({ x: nx, y: ny })
+  snake.value.unshift({ x: nx, y: ny });
 
-  const ate = nx === food.value.x && ny === food.value.y
+  const ate = nx === food.value.x && ny === food.value.y;
   if (ate) {
-    score.value += 10
-    spawnFood()
+    score.value += 10;
+    spawnFood();
   } else {
-    snake.value.pop()
+    snake.value.pop();
   }
-  draw()
-}
+  draw();
+};
 
 const setDirection = (nd: Point) => {
-  const cur = dir.value
-  if (nd.x === -cur.x && nd.y === -cur.y) return
-  nextDir.value = nd
+  const cur = dir.value;
+  if (nd.x === -cur.x && nd.y === -cur.y) return;
+  nextDir.value = nd;
   if (!gameRunning.value && !gameOver.value) {
-    startGame()
+    startGame();
   }
-}
+};
 
 const saveBest = () => {
-  const prev = Number(localStorage.getItem('snake-best') || '0')
+  const prev = Number(localStorage.getItem('snake-best') || '0');
   if (score.value > prev) {
-    localStorage.setItem('snake-best', String(score.value))
-    bestScore.value = score.value
+    localStorage.setItem('snake-best', String(score.value));
+    bestScore.value = score.value;
   }
-}
+};
 
 const submitScore = async () => {
-  if (submitted.value) return
-  submitted.value = true
-  if (!userStore.isLoggedIn()) {
-    showToast('登录后即可参与排行榜')
-    return
+  if (submitted.value) return;
+  submitted.value = true;
+  if (!userStore.isLoggedIn) {
+    showToast('登录后即可参与排行榜');
+    return;
   }
   try {
-    const res = await gameAPI.submitScore(gameId, score.value)
-    myRank.value = res.rank
-    showToast(res.rank > 0 ? `得分 ${score.value}，当前名次 #${res.rank}` : `得分 ${score.value}`)
-    await loadLeaderboard()
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '分数提交失败')
+    const res = await gameAPI.submitScore(gameId, score.value);
+    myRank.value = res.rank;
+    showToast(res.rank > 0 ? `得分 ${score.value}，当前名次 #${res.rank}` : `得分 ${score.value}`);
+    await loadLeaderboard();
+  } catch (err) {
+    showToast(errorMessage(err, '分数提交失败'));
   }
-}
+};
 
 const handleKeydown = (e: KeyboardEvent) => {
-  if (!isBuiltin.value) return
+  if (!isBuiltin.value) return;
   // 焦点在输入框里时，方向键和字母键是用来打字的，不能当成游戏操作
-  if (isTypingTarget(e.target)) return
-  const k = e.key
-  let nd: Point | null = null
-  if (k === 'ArrowUp' || k === 'w' || k === 'W') nd = { x: 0, y: -1 }
-  else if (k === 'ArrowDown' || k === 's' || k === 'S') nd = { x: 0, y: 1 }
-  else if (k === 'ArrowLeft' || k === 'a' || k === 'A') nd = { x: -1, y: 0 }
-  else if (k === 'ArrowRight' || k === 'd' || k === 'D') nd = { x: 1, y: 0 }
+  if (isTypingTarget(e.target)) return;
+  const k = e.key;
+  let nd: Point | null = null;
+  if (k === 'ArrowUp' || k === 'w' || k === 'W') nd = { x: 0, y: -1 };
+  else if (k === 'ArrowDown' || k === 's' || k === 'S') nd = { x: 0, y: 1 };
+  else if (k === 'ArrowLeft' || k === 'a' || k === 'A') nd = { x: -1, y: 0 };
+  else if (k === 'ArrowRight' || k === 'd' || k === 'D') nd = { x: 1, y: 0 };
 
   if (nd) {
-    e.preventDefault()
-    setDirection(nd)
+    e.preventDefault();
+    setDirection(nd);
   }
-}
+};
 
 const handleTouchStart = (e: TouchEvent) => {
-  const t = e.touches[0]
-  touchStart = { x: t.clientX, y: t.clientY }
-}
+  const t = e.touches[0];
+  touchStart = { x: t.clientX, y: t.clientY };
+};
 
 const handleTouchEnd = (e: TouchEvent) => {
-  if (!touchStart) return
-  const t = e.changedTouches[0]
-  const dx = t.clientX - touchStart.x
-  const dy = t.clientY - touchStart.y
-  touchStart = null
+  if (!touchStart) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - touchStart.x;
+  const dy = t.clientY - touchStart.y;
+  touchStart = null;
 
   if (Math.abs(dx) < 20 && Math.abs(dy) < 20) {
-    if (!gameRunning.value && !gameOver.value) startGame()
-    return
+    if (!gameRunning.value && !gameOver.value) startGame();
+    return;
   }
 
-  let nd: Point | null = null
+  let nd: Point | null = null;
   if (Math.abs(dx) > Math.abs(dy)) {
-    nd = { x: dx > 0 ? 1 : -1, y: 0 }
+    nd = { x: dx > 0 ? 1 : -1, y: 0 };
   } else {
-    nd = { x: 0, y: dy > 0 ? 1 : -1 }
+    nd = { x: 0, y: dy > 0 ? 1 : -1 };
   }
-  if (nd) setDirection(nd)
-}
+  if (nd) setDirection(nd);
+};
 
 const handleCanvasClick = () => {
-  if (!gameRunning.value && !gameOver.value) startGame()
-}
+  if (!gameRunning.value && !gameOver.value) startGame();
+};
 
-const formatScore = (n: number) => String(Math.round(n))
+const formatScore = (n: number) => String(Math.round(n));
 
 onMounted(async () => {
-  bestScore.value = Number(localStorage.getItem('snake-best') || '0')
+  bestScore.value = Number(localStorage.getItem('snake-best') || '0');
 
   try {
-    game.value = await gameAPI.getGame(gameId)
-  } catch (err: any) {
-    showToast(err.response?.data?.error || '游戏加载失败')
-    return
+    game.value = await gameAPI.getGame(gameId);
+  } catch (err) {
+    showToast(errorMessage(err, '游戏加载失败'));
+    return;
   } finally {
-    loading.value = false
+    loading.value = false;
   }
 
   if (isBuiltin.value) {
-    resetGame()
+    resetGame();
   }
 
-  loadLeaderboard()
-  gameAPI.reportPlay(gameId).catch(() => {})
+  loadLeaderboard();
+  gameAPI.reportPlay(gameId).catch(() => {});
 
-  window.addEventListener('keydown', handleKeydown)
-})
+  window.addEventListener('keydown', handleKeydown);
+});
 
 onUnmounted(() => {
-  stopLoop()
-  window.removeEventListener('keydown', handleKeydown)
-  if (toastTimer) clearTimeout(toastTimer)
-})
+  stopLoop();
+  window.removeEventListener('keydown', handleKeydown);
+  if (toastTimer) clearTimeout(toastTimer);
+});
 </script>
 
 <template>
@@ -292,7 +295,7 @@ onUnmounted(() => {
         <ArrowLeft :size="22" />
       </button>
       <h1 class="play-title">{{ game?.title || '小游戏' }}</h1>
-      <button class="icon-btn" @click="refreshLeaderboard" :disabled="leaderboardLoading">
+      <button class="icon-btn" :disabled="leaderboardLoading" @click="refreshLeaderboard">
         <RefreshCw :size="20" />
       </button>
     </header>
@@ -314,7 +317,7 @@ onUnmounted(() => {
               <span class="score-label">得分</span>
               <span class="score-value">{{ score }}</span>
             </div>
-            <div class="score-item" v-if="myRank > 0">
+            <div v-if="myRank > 0" class="score-item">
               <span class="score-label">名次</span>
               <span class="score-value">#{{ myRank }}</span>
             </div>
@@ -372,17 +375,22 @@ onUnmounted(() => {
           <div v-if="leaderboardLoading && leaderboard.length === 0" class="loading-state">
             <div class="spinner"></div>
           </div>
-          <div v-else-if="leaderboard.length === 0" class="lb-empty">
-            暂无上榜记录
-          </div>
+          <div v-else-if="leaderboard.length === 0" class="lb-empty">暂无上榜记录</div>
           <ul v-else class="lb-list">
             <li v-for="entry in leaderboard" :key="entry.rank" class="lb-item">
               <span class="lb-rank" :class="{ top: entry.rank <= 3 }">
                 {{ entry.rank }}
               </span>
               <div class="lb-user">
-                <img v-if="entry.avatar_url" :src="entry.avatar_url" class="lb-avatar" :alt="entry.username" />
-                <span v-else class="lb-avatar placeholder">{{ entry.username ? entry.username[0] : '?' }}</span>
+                <img
+                  v-if="entry.avatar_url"
+                  :src="entry.avatar_url"
+                  class="lb-avatar"
+                  :alt="entry.username"
+                />
+                <span v-else class="lb-avatar placeholder">{{
+                  entry.username ? entry.username[0] : '?'
+                }}</span>
                 <span class="lb-name">{{ entry.username || '玩家' + entry.account_id }}</span>
               </div>
               <span class="lb-score">{{ formatScore(entry.score) }}</span>
@@ -684,8 +692,14 @@ onUnmounted(() => {
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateX(-50%) translateY(8px); }
-  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
 }
 
 .loading-state {
@@ -708,7 +722,9 @@ onUnmounted(() => {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .empty-state {
@@ -720,7 +736,8 @@ onUnmounted(() => {
 }
 
 @media (min-width: 768px) {
-  .play-header, .play-body {
+  .play-header,
+  .play-body {
     max-width: 720px;
     width: 100%;
     margin-left: auto;

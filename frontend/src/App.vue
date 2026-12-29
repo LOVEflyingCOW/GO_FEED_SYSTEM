@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted, watch } from 'vue';
 import { RouterView, useRouter } from 'vue-router';
 import { useUserStore } from '@/stores/user';
+import ToastHost from '@/components/ToastHost.vue';
 
 const router = useRouter();
 const userStore = useUserStore();
@@ -25,12 +26,12 @@ const pushToast = (from: string, content: string, videoId: number, commentId: nu
 };
 
 const dismissToast = (id: number) => {
-  toasts.value = toasts.value.filter(t => t.id !== id);
+  toasts.value = toasts.value.filter((t) => t.id !== id);
 };
 
 const openMention = (toast: MentionToast) => {
   dismissToast(toast.id);
-  const query: any = { video_id: toast.video_id };
+  const query: Record<string, string | number> = { video_id: toast.video_id };
   if (toast.comment_id) {
     query.comment_id = toast.comment_id;
   }
@@ -45,7 +46,7 @@ const stopGlobalSSE = () => {
 };
 
 const startGlobalSSE = () => {
-  if (!userStore.isLoggedIn()) return;
+  if (!userStore.isLoggedIn) return;
   const token = localStorage.getItem('token');
   if (!token) return;
 
@@ -55,11 +56,11 @@ const startGlobalSSE = () => {
       const response = await fetch('/api/v1/sse', {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'text/event-stream'
+          Authorization: `Bearer ${token}`,
+          Accept: 'text/event-stream',
         },
         credentials: 'include',
-        signal: abortController.signal
+        signal: abortController.signal,
       });
 
       if (!response.ok) {
@@ -111,7 +112,7 @@ const startGlobalSSE = () => {
           }
         }
       }
-    } catch (err) {
+    } catch {
       setTimeout(connect, 3000);
     }
   };
@@ -131,7 +132,7 @@ watch(
 );
 
 onMounted(() => {
-  if (userStore.isLoggedIn()) {
+  if (userStore.isLoggedIn) {
     startGlobalSSE();
   }
 });
@@ -144,13 +145,10 @@ onUnmounted(() => {
 <template>
   <RouterView />
 
+  <ToastHost />
+
   <div class="mention-toast-container">
-    <div
-      v-for="toast in toasts"
-      :key="toast.id"
-      class="mention-toast"
-      @click="openMention(toast)"
-    >
+    <div v-for="toast in toasts" :key="toast.id" class="mention-toast" @click="openMention(toast)">
       <div class="mention-toast-title">{{ toast.from }}@了你</div>
       <p class="mention-toast-content">{{ toast.content }}</p>
       <button class="mention-toast-close" @click.stop="dismissToast(toast.id)">✕</button>

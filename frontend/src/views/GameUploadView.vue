@@ -1,101 +1,104 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { useUserStore } from '@/stores/user'
-import { gameAPI } from '@/api'
-import { ArrowLeft, Upload, Image, X, Check, Gamepad2 } from 'lucide-vue-next'
+import { ref } from 'vue';
+import { errorMessage } from '@/composables/useToast';
+import { useRouter } from 'vue-router';
+import { useUserStore } from '@/stores/user';
+import { gameAPI } from '@/api';
+import { ArrowLeft, Upload, Image, X, Check, Gamepad2 } from '@lucide/vue';
 
-const router = useRouter()
-const userStore = useUserStore()
+const router = useRouter();
+const userStore = useUserStore();
 
-const gameFile = ref<File | null>(null)
-const iconFile = ref<File | null>(null)
-const title = ref('')
-const description = ref('')
-const isUploading = ref(false)
-const progress = ref(0)
-const iconPreview = ref('')
-const gameInput = ref<HTMLInputElement | null>(null)
-const iconInput = ref<HTMLInputElement | null>(null)
-const toast = ref('')
-let toastTimer: ReturnType<typeof setTimeout> | null = null
+const gameFile = ref<File | null>(null);
+const iconFile = ref<File | null>(null);
+const title = ref('');
+const description = ref('');
+const isUploading = ref(false);
+const progress = ref(0);
+const iconPreview = ref('');
+const gameInput = ref<HTMLInputElement | null>(null);
+const iconInput = ref<HTMLInputElement | null>(null);
+const toast = ref('');
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 const showToast = (msg: string) => {
-  toast.value = msg
-  if (toastTimer) clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => { toast.value = '' }, 2500)
-}
+  toast.value = msg;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.value = '';
+  }, 2500);
+};
 
 const handleGameUpload = (event: Event) => {
-  const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
+  const target = event.target as HTMLInputElement;
+  const file = target.files?.[0];
   if (file) {
-    gameFile.value = file
+    gameFile.value = file;
   }
-}
+};
 
 const handleIconUpload = (event: Event) => {
-  const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
+  const target = event.target as HTMLInputElement;
+  const file = target.files?.[0];
   if (file) {
-    if (iconPreview.value) URL.revokeObjectURL(iconPreview.value)
-    iconFile.value = file
-    iconPreview.value = URL.createObjectURL(file)
+    if (iconPreview.value) URL.revokeObjectURL(iconPreview.value);
+    iconFile.value = file;
+    iconPreview.value = URL.createObjectURL(file);
   }
-}
+};
 
 const removeGameFile = () => {
-  gameFile.value = null
-  if (gameInput.value) gameInput.value.value = ''
-}
+  gameFile.value = null;
+  if (gameInput.value) gameInput.value.value = '';
+};
 
 const removeIcon = () => {
-  if (iconPreview.value) URL.revokeObjectURL(iconPreview.value)
-  iconFile.value = null
-  iconPreview.value = ''
-  if (iconInput.value) iconInput.value.value = ''
-}
+  if (iconPreview.value) URL.revokeObjectURL(iconPreview.value);
+  iconFile.value = null;
+  iconPreview.value = '';
+  if (iconInput.value) iconInput.value.value = '';
+};
 
-const openGameInput = () => gameInput.value?.click()
-const openIconInput = () => iconInput.value?.click()
+const openGameInput = () => gameInput.value?.click();
+const openIconInput = () => iconInput.value?.click();
 
 const handleSubmit = async () => {
-  if (!userStore.isLoggedIn()) {
-    router.push('/login')
-    return
+  if (!userStore.isLoggedIn) {
+    router.push('/login');
+    return;
   }
   if (!gameFile.value || !title.value.trim()) {
-    showToast('请选择游戏文件并填写标题')
-    return
+    showToast('请选择游戏文件并填写标题');
+    return;
   }
 
-  isUploading.value = true
-  progress.value = 0
+  isUploading.value = true;
+  progress.value = 0;
   try {
-    const formData = new FormData()
-    formData.append('game', gameFile.value)
-    if (iconFile.value) formData.append('icon', iconFile.value)
-    formData.append('title', title.value.trim())
-    if (description.value.trim()) formData.append('description', description.value.trim())
+    const formData = new FormData();
+    formData.append('game', gameFile.value);
+    if (iconFile.value) formData.append('icon', iconFile.value);
+    formData.append('title', title.value.trim());
+    if (description.value.trim()) formData.append('description', description.value.trim());
 
     const interval = setInterval(() => {
-      progress.value += Math.random() * 20
-      if (progress.value > 90) progress.value = 90
-    }, 300)
+      progress.value += Math.random() * 20;
+      if (progress.value > 90) progress.value = 90;
+    }, 300);
 
-    await gameAPI.uploadGame(formData)
-    clearInterval(interval)
-    progress.value = 100
+    await gameAPI.uploadGame(formData);
+    clearInterval(interval);
+    progress.value = 100;
     setTimeout(() => {
-      router.push('/game')
-    }, 800)
-  } catch (err: any) {
-    console.error('Upload game failed:', err)
-    showToast(err.response?.data?.error || '上传失败，请重试')
+      router.push('/game');
+    }, 800);
+  } catch (err) {
+    console.error('Upload game failed:', err);
+    showToast(errorMessage(err, '上传失败，请重试'));
   } finally {
-    isUploading.value = false
+    isUploading.value = false;
   }
-}
+};
 </script>
 
 <template>

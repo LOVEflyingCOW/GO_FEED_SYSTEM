@@ -3,12 +3,26 @@ import { ref, onMounted, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useUserStore } from '@/stores/user';
 import { socialAPI, videoAPI, likeAPI } from '@/api';
-import type { Profile, Video } from '@/types';
-import { ArrowLeft, Heart, MessageCircle, Grid, Play, LogOut, Edit3, X, UserPlus } from 'lucide-vue-next';
+import type { FollowListResponse, Profile, Video } from '@/types';
+import {
+  ArrowLeft,
+  Heart,
+  MessageCircle,
+  Grid,
+  Play,
+  LogOut,
+  Edit3,
+  X,
+  UserPlus,
+  Trash2,
+} from '@lucide/vue';
+import { useToast, errorMessage } from '@/composables/useToast';
 
 const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
+const toast = useToast();
+const deletingVideoId = ref(0);
 
 const profile = ref<Profile | null>(null);
 const isLoading = ref(true);
@@ -66,11 +80,11 @@ const loadVideos = async (accountId: number) => {
 };
 
 const loadLikedVideos = async () => {
-  if (!userStore.isLoggedIn()) {
+  if (!userStore.isLoggedIn) {
     likedVideos.value = [];
     return;
   }
-  
+
   try {
     const response = await likeAPI.getLikedVideos(0, 20);
     likedVideos.value = response.videos || [];
@@ -91,8 +105,28 @@ const playVideo = (videoId: number) => {
   router.push({ path: '/', query: { video_id: videoId } });
 };
 
+// 只有作者本人能删除自己的作品；确认后再调接口，成功后从列表里移除
+const handleDeleteVideo = async (video: Video) => {
+  if (!isCurrentUser.value || deletingVideoId.value) return;
+  // eslint-disable-next-line no-alert -- 删除前必须让用户确认
+  if (!window.confirm(`删除作品「${video.title}」？删除后无法恢复。`)) return;
+  deletingVideoId.value = video.id;
+  try {
+    await videoAPI.delete(video.id);
+    videos.value = videos.value.filter((item) => item.id !== video.id);
+    if (profile.value && profile.value.video_count > 0) {
+      profile.value.video_count--;
+    }
+    toast.push('作品已删除', 'success');
+  } catch (err) {
+    toast.push(errorMessage(err, '删除失败，请稍后再试'), 'error');
+  } finally {
+    deletingVideoId.value = 0;
+  }
+};
+
 const handleFollow = async () => {
-  if (!profile.value || !userStore.isLoggedIn()) {
+  if (!profile.value || !userStore.isLoggedIn) {
     router.push('/login');
     return;
   }
@@ -117,7 +151,7 @@ const handleLogout = async () => {
 };
 
 const handleMessage = () => {
-  if (!profile.value || !userStore.isLoggedIn()) {
+  if (!profile.value || !userStore.isLoggedIn) {
     router.push('/login');
     return;
   }
@@ -135,18 +169,18 @@ const openFollowModal = async (type: 'followers' | 'following') => {
 
 const loadFollowList = async () => {
   if (!profile.value) return;
-  
+
   isFollowListLoading.value = true;
   try {
     const accountId = profile.value.account_id;
-    let response: any;
-    
+    let response: FollowListResponse;
+
     if (followModalType.value === 'followers') {
       response = await socialAPI.getFollowers(accountId, followListPage.value, 20);
     } else {
       response = await socialAPI.getFollowing(accountId, followListPage.value, 20);
     }
-    
+
     if (followListPage.value === 1) {
       followList.value = response[followModalType.value] || [];
     } else {
@@ -176,9 +210,12 @@ onMounted(() => {
   loadProfile();
 });
 
-watch(() => route.params.id, () => {
-  loadProfile();
-});
+watch(
+  () => route.params.id,
+  () => {
+    loadProfile();
+  }
+);
 </script>
 
 <template>
@@ -203,18 +240,22 @@ watch(() => route.params.id, () => {
       <div class="profile-info">
         <div class="avatar-section">
           <div class="avatar-container">
-            <img 
-              v-if="profile.avatar_url" 
-              :src="profile.avatar_url" 
-              class="avatar" 
+            <img
+              v-if="profile.avatar_url"
+              :src="profile.avatar_url"
+              class="avatar"
               :alt="profile.username"
             />
             <div v-else class="avatar-placeholder">{{ profile.username.charAt(0) }}</div>
           </div>
           <div class="stats-row">
             <div class="stat-item">
-              <span class="stat-value">{{ videos.length }}</span>
+              <span class="stat-value">{{ formatNumber(profile.video_count) }}</span>
               <span class="stat-label">作品</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-value">{{ formatNumber(profile.like_count) }}</span>
+              <span class="stat-label">获赞</span>
             </div>
             <div class="stat-item clickable" @click="openFollowModal('followers')">
               <span class="stat-value">{{ formatNumber(profile.follower_count) }}</span>
@@ -233,7 +274,7 @@ watch(() => route.params.id, () => {
         </div>
 
         <div class="action-buttons">
-          <button 
+          <button
             v-if="!isCurrentUser"
             class="action-btn"
             :class="{ following: profile.is_followed }"
@@ -241,42 +282,30 @@ watch(() => route.params.id, () => {
           >
             {{ profile.is_followed ? '已关注' : '+ 关注' }}
           </button>
-          <button 
-            v-if="!isCurrentUser"
-            class="action-btn secondary"
-            @click="handleMessage"
-          >
+          <button v-if="!isCurrentUser" class="action-btn secondary" @click="handleMessage">
             发私信
           </button>
-          <button 
-            v-if="isCurrentUser"
-            class="action-btn"
-            @click="router.push('/profile/edit')"
-          >
+          <button v-if="isCurrentUser" class="action-btn" @click="router.push('/profile/edit')">
             <Edit3 :size="16" />
             <span>编辑资料</span>
           </button>
-          <button 
-            v-if="isCurrentUser"
-            class="action-btn secondary"
-            @click="handleLogout"
-          >
+          <button v-if="isCurrentUser" class="action-btn secondary" @click="handleLogout">
             <LogOut :size="16" />
             <span>退出登录</span>
           </button>
         </div>
 
         <div class="tabs">
-          <button 
-            class="tab" 
+          <button
+            class="tab"
             :class="{ active: activeTab === 'works' }"
             @click="switchTab('works')"
           >
             <Grid :size="20" />
             <span>作品</span>
           </button>
-          <button 
-            class="tab" 
+          <button
+            class="tab"
             :class="{ active: activeTab === 'likes' }"
             @click="switchTab('likes')"
           >
@@ -288,9 +317,9 @@ watch(() => route.params.id, () => {
 
       <div v-if="activeTab === 'works'" class="video-grid">
         <template v-if="videos.length > 0">
-          <div 
-            v-for="video in videos" 
-            :key="video.id" 
+          <div
+            v-for="video in videos"
+            :key="video.id"
             class="video-item"
             @click="playVideo(video.id)"
           >
@@ -299,10 +328,22 @@ watch(() => route.params.id, () => {
               <div class="play-overlay">
                 <Play :size="40" />
               </div>
+              <button
+                v-if="isCurrentUser"
+                class="delete-video-btn"
+                type="button"
+                :disabled="deletingVideoId === video.id"
+                title="删除作品"
+                @click.stop="handleDeleteVideo(video)"
+              >
+                <Trash2 :size="16" />
+              </button>
             </div>
             <div class="video-stats">
               <span class="stat"><Heart :size="14" /> {{ formatNumber(video.like_count) }}</span>
-              <span class="stat"><MessageCircle :size="14" /> {{ formatNumber(video.comment_count) }}</span>
+              <span class="stat"
+                ><MessageCircle :size="14" /> {{ formatNumber(video.comment_count) }}</span
+              >
             </div>
           </div>
         </template>
@@ -314,9 +355,9 @@ watch(() => route.params.id, () => {
 
       <div v-else class="video-grid">
         <template v-if="likedVideos.length > 0">
-          <div 
-            v-for="video in likedVideos" 
-            :key="video.id" 
+          <div
+            v-for="video in likedVideos"
+            :key="video.id"
             class="video-item"
             @click="playVideo(video.id)"
           >
@@ -328,7 +369,9 @@ watch(() => route.params.id, () => {
             </div>
             <div class="video-stats">
               <span class="stat"><Heart :size="14" /> {{ formatNumber(video.like_count) }}</span>
-              <span class="stat"><MessageCircle :size="14" /> {{ formatNumber(video.comment_count) }}</span>
+              <span class="stat"
+                ><MessageCircle :size="14" /> {{ formatNumber(video.comment_count) }}</span
+              >
             </div>
           </div>
         </template>
@@ -348,39 +391,41 @@ watch(() => route.params.id, () => {
             <X :size="20" />
           </button>
         </div>
-        
+
         <div class="modal-body">
           <div v-if="isFollowListLoading" class="loading-state small">
             <div class="spinner"></div>
           </div>
-          
+
           <div v-else-if="followList.length === 0" class="empty-state">
             <UserPlus :size="48" />
             <p>{{ followModalType === 'followers' ? '暂无粉丝' : '暂无关注' }}</p>
           </div>
-          
+
           <div v-else class="follow-list">
-            <div 
-              v-for="user in followList" 
+            <div
+              v-for="user in followList"
               :key="user.id"
               class="follow-item"
               @click="goToProfile(user.id)"
             >
               <div class="follow-avatar-container">
-                <img 
-                  v-if="user.avatar_url" 
-                  :src="user.avatar_url" 
-                  class="follow-avatar-img" 
+                <img
+                  v-if="user.avatar_url"
+                  :src="user.avatar_url"
+                  class="follow-avatar-img"
                   :alt="user.username"
                 />
-                <div v-else class="follow-avatar-placeholder">{{ user.username?.charAt(0) || '?' }}</div>
+                <div v-else class="follow-avatar-placeholder">
+                  {{ user.username?.charAt(0) || '?' }}
+                </div>
               </div>
               <div class="follow-info">
                 <span class="follow-name">{{ user.username }}</span>
               </div>
             </div>
           </div>
-          
+
           <div v-if="!isFollowListLoading && followList.length < followListTotal" class="load-more">
             <button class="load-more-btn" @click="loadFollowList">加载更多</button>
           </div>
@@ -410,7 +455,8 @@ watch(() => route.params.id, () => {
   z-index: 100;
 }
 
-.back-btn, .settings-btn {
+.back-btn,
+.settings-btn {
   background: none;
   border: none;
   color: #fff;
@@ -449,7 +495,9 @@ watch(() => route.params.id, () => {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .error-state {
@@ -803,5 +851,23 @@ watch(() => route.params.id, () => {
   padding: 12px 24px;
   font-size: 14px;
   cursor: pointer;
+}
+.delete-video-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.delete-video-btn:disabled {
+  opacity: 0.4;
 }
 </style>

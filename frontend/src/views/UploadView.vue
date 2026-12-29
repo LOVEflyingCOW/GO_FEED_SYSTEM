@@ -1,9 +1,12 @@
-<script setup lang="ts">import { ref } from 'vue';
+<script setup lang="ts">
+import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { videoAPI } from '@/api';
 import { generateDraft, type DraftSuggestion } from '@/api/ai';
-import { ArrowLeft, Upload, Image, X, Check, Sparkles } from 'lucide-vue-next';
+import { ArrowLeft, Upload, Image, X, Check, Sparkles } from '@lucide/vue';
+import { useToast, errorMessage } from '@/composables/useToast';
 const router = useRouter();
+const toast = useToast();
 const videoFile = ref<File | null>(null);
 const coverFile = ref<File | null>(null);
 const title = ref('');
@@ -21,7 +24,7 @@ const aiSuggestion = ref<DraftSuggestion | null>(null);
 const requestDraft = async () => {
   if (aiLoading.value) return;
   if (!title.value.trim() && !description.value.trim() && !tags.value.trim()) {
-    alert('请先填写标题、描述或标签，再让 AI 生成建议');
+    toast.push('请先填写标题、描述或标签，再让 AI 生成建议', 'error');
     return;
   }
   aiLoading.value = true;
@@ -34,7 +37,7 @@ const requestDraft = async () => {
     aiSuggestion.value = result.draft;
   } catch (err) {
     console.error('AI draft error:', err);
-    alert('AI 文案建议暂时不可用');
+    toast.push('AI 文案建议暂时不可用', 'error');
   } finally {
     aiLoading.value = false;
   }
@@ -50,81 +53,79 @@ const applyDraft = () => {
 };
 
 const handleVideoUpload = (event: Event) => {
- const target = event.target as HTMLInputElement;
- const file = target.files?.[0];
- if (file) {
- videoFile.value = file;
- videoPreview.value = URL.createObjectURL(file);
- }
+  const target = event.target as HTMLInputElement;
+  const file = target.files?.[0];
+  if (file) {
+    videoFile.value = file;
+    videoPreview.value = URL.createObjectURL(file);
+  }
 };
 const handleCoverUpload = (event: Event) => {
- const target = event.target as HTMLInputElement;
- const file = target.files?.[0];
- if (file) {
- coverFile.value = file;
- coverPreview.value = URL.createObjectURL(file);
- }
+  const target = event.target as HTMLInputElement;
+  const file = target.files?.[0];
+  if (file) {
+    coverFile.value = file;
+    coverPreview.value = URL.createObjectURL(file);
+  }
 };
 const removeVideo = () => {
- if (videoPreview.value) {
- URL.revokeObjectURL(videoPreview.value);
- }
- videoFile.value = null;
- videoPreview.value = '';
+  if (videoPreview.value) {
+    URL.revokeObjectURL(videoPreview.value);
+  }
+  videoFile.value = null;
+  videoPreview.value = '';
 };
 const openVideoInput = () => {
- videoInput.value?.click();
+  videoInput.value?.click();
 };
 const openCoverInput = () => {
- coverInput.value?.click();
+  coverInput.value?.click();
 };
 const removeCover = () => {
- if (coverPreview.value) {
- URL.revokeObjectURL(coverPreview.value);
- }
- coverFile.value = null;
- coverPreview.value = '';
+  if (coverPreview.value) {
+    URL.revokeObjectURL(coverPreview.value);
+  }
+  coverFile.value = null;
+  coverPreview.value = '';
 };
 const handleSubmit = async () => {
- if (!videoFile.value || !title.value) {
- alert('请选择视频文件并填写标题');
- return;
- }
- isUploading.value = true;
- progress.value = 0;
- try {
- const formData = new FormData();
- formData.append('video', videoFile.value);
- if (coverFile.value) {
- formData.append('cover', coverFile.value);
- }
- formData.append('title', title.value);
- if (description.value) {
- formData.append('description', description.value);
- }
- if (tags.value) {
- formData.append('tags', tags.value);
- }
- const interval = setInterval(() => {
- progress.value += Math.random() * 20;
- if (progress.value > 90) {
- progress.value = 90;
- }
- }, 300);
- await videoAPI.upload(formData);
- clearInterval(interval);
- progress.value = 100;
- setTimeout(() => {
- router.push('/');
- }, 1000);
- }
- catch (err) {
- console.error('Upload failed:', err);
- alert('上传失败，请重试');
- }
- finally {
- isUploading.value = false;
- }
+  if (!videoFile.value || !title.value) {
+    toast.push('请选择视频文件并填写标题', 'error');
+    return;
+  }
+  isUploading.value = true;
+  progress.value = 0;
+  try {
+    const formData = new FormData();
+    formData.append('video', videoFile.value);
+    if (coverFile.value) {
+      formData.append('cover', coverFile.value);
+    }
+    formData.append('title', title.value);
+    if (description.value) {
+      formData.append('description', description.value);
+    }
+    if (tags.value) {
+      formData.append('tags', tags.value);
+    }
+    const interval = setInterval(() => {
+      progress.value += Math.random() * 20;
+      if (progress.value > 90) {
+        progress.value = 90;
+      }
+    }, 300);
+    await videoAPI.upload(formData);
+    clearInterval(interval);
+    progress.value = 100;
+    setTimeout(() => {
+      router.push('/');
+    }, 1000);
+  } catch (err) {
+    console.error('Upload failed:', err);
+    toast.push(errorMessage(err, '上传失败，请重试'), 'error');
+  } finally {
+    isUploading.value = false;
+  }
 };
 </script>
 
@@ -135,8 +136,8 @@ const handleSubmit = async () => {
         <ArrowLeft :size="24" />
       </button>
       <h1 class="upload-title">上传视频</h1>
-      <button 
-        class="upload-btn" 
+      <button
+        class="upload-btn"
         :disabled="!videoFile || !title || isUploading"
         @click="handleSubmit"
       >
@@ -148,18 +149,14 @@ const handleSubmit = async () => {
     <div class="upload-content">
       <div class="video-upload-section">
         <h3>视频文件</h3>
-        <div 
-          v-if="!videoPreview" 
-          class="upload-area"
-          @click="openVideoInput"
-        >
+        <div v-if="!videoPreview" class="upload-area" @click="openVideoInput">
           <Upload :size="48" />
           <p>点击上传视频</p>
           <p class="hint">支持 MP4、MOV 格式</p>
-          <input 
-            ref="videoInput" 
-            type="file" 
-            accept="video/*" 
+          <input
+            ref="videoInput"
+            type="file"
+            accept="video/*"
             class="hidden-input"
             @change="handleVideoUpload"
           />
@@ -174,18 +171,14 @@ const handleSubmit = async () => {
 
       <div class="cover-upload-section">
         <h3>封面图片（可选）</h3>
-        <div 
-          v-if="!coverPreview" 
-          class="upload-area"
-          @click="openCoverInput"
-        >
+        <div v-if="!coverPreview" class="upload-area" @click="openCoverInput">
           <Image :size="48" />
           <p>点击上传封面</p>
           <p class="hint">支持 JPG、PNG 格式</p>
-          <input 
-            ref="coverInput" 
-            type="file" 
-            accept="image/*" 
+          <input
+            ref="coverInput"
+            type="file"
+            accept="image/*"
             class="hidden-input"
             @change="handleCoverUpload"
           />
@@ -201,10 +194,10 @@ const handleSubmit = async () => {
       <div class="form-section">
         <div class="form-group">
           <label>标题</label>
-          <input 
-            v-model="title" 
-            type="text" 
-            placeholder="添加视频标题..." 
+          <input
+            v-model="title"
+            type="text"
+            placeholder="添加视频标题..."
             class="form-input"
             maxlength="100"
           />
@@ -212,9 +205,9 @@ const handleSubmit = async () => {
 
         <div class="form-group">
           <label>描述</label>
-          <textarea 
-            v-model="description" 
-            placeholder="添加视频描述..." 
+          <textarea
+            v-model="description"
+            placeholder="添加视频描述..."
             class="form-textarea"
             maxlength="500"
           ></textarea>
@@ -222,10 +215,10 @@ const handleSubmit = async () => {
 
         <div class="form-group">
           <label>标签</label>
-          <input 
-            v-model="tags" 
-            type="text" 
-            placeholder="添加标签，用逗号分隔..." 
+          <input
+            v-model="tags"
+            type="text"
+            placeholder="添加标签，用逗号分隔..."
             class="form-input"
           />
           <p class="hint">如：美食,旅行,搞笑</p>
@@ -320,11 +313,13 @@ const handleSubmit = async () => {
   padding: 72px 16px 16px;
 }
 
-.video-upload-section, .cover-upload-section {
+.video-upload-section,
+.cover-upload-section {
   margin-bottom: 24px;
 }
 
-.video-upload-section h3, .cover-upload-section h3 {
+.video-upload-section h3,
+.cover-upload-section h3 {
   color: #999;
   font-size: 14px;
   margin: 0 0 12px 0;
