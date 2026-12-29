@@ -136,7 +136,9 @@ func (f *fakeCache) Expire(_ context.Context, key string, ttl time.Duration) err
 // writeFailCache 的写入总是失败，用来验证“登记不上新 token 就不返回新 token”。
 type writeFailCache struct{ inner accountCache }
 
-func (w *writeFailCache) Key(format string, args ...interface{}) string { return w.inner.Key(format, args...) }
+func (w *writeFailCache) Key(format string, args ...interface{}) string {
+	return w.inner.Key(format, args...)
+}
 func (w *writeFailCache) Get(ctx context.Context, key string) (string, error) {
 	return w.inner.Get(ctx, key)
 }
@@ -146,8 +148,10 @@ func (w *writeFailCache) SetBytes(context.Context, string, []byte, time.Duration
 func (w *writeFailCache) GetBytes(ctx context.Context, key string) ([]byte, error) {
 	return w.inner.GetBytes(ctx, key)
 }
-func (w *writeFailCache) Del(ctx context.Context, keys ...string) error { return w.inner.Del(ctx, keys...) }
-func (w *writeFailCache) Incr(ctx context.Context, key string) error    { return w.inner.Incr(ctx, key) }
+func (w *writeFailCache) Del(ctx context.Context, keys ...string) error {
+	return w.inner.Del(ctx, keys...)
+}
+func (w *writeFailCache) Incr(ctx context.Context, key string) error { return w.inner.Incr(ctx, key) }
 func (w *writeFailCache) Expire(ctx context.Context, key string, ttl time.Duration) error {
 	return w.inner.Expire(ctx, key, ttl)
 }
@@ -497,4 +501,136 @@ func TestUploadAvatar_ContentValidation(t *testing.T) {
 	if stored.AvatarURL != url {
 		t.Fatalf("account avatar_url = %q, want %q", stored.AvatarURL, url)
 	}
+}
+
+// 新签发的 access token 立刻可用；刷新之后旧的失效；登出、改密码之后当前的也失效。
+func TestIsCurrentAccessToken(t *testing.T) {
+	repo := newMockAccountRepo()
+	cache := newFakeCache()
+	as := newServiceWithCache(repo, cache)
+	mustCreateAccount(t, as, "alice", "password123")
+	ctx := context.Background()
+
+	token, refreshToken, acc, err := as.Login(ctx, "alice", "password123")
+	if err != nil {
+		t.Fatalf("Login() err = %v", err)
+	}
+	current, err := as.IsCurrentAccessToken(ctx, acc.ID, token)
+	if err != nil || !current {
+		t.Fatalf("fresh token: current=%v err=%v", current, err)
+	}
+
+	next, _, _, err := as.Refresh(ctx, refreshToken)
+	if err != nil {
+		t.Fatalf("Refresh() err = %v", err)
+	}
+	if current, _ := as.IsCurrentAccessToken(ctx, acc.ID, token); current {
+		t.Fatal("access token issued before the refresh must stop working")
+	}
+	if current, _ := as.IsCurrentAccessToken(ctx, acc.ID, next); !current {
+		t.Fatal("access token issued by the refresh must work")
+	}
+
+	// 缓存被清空时回退到数据库里的 token
+	cache.entries = make(map[string]fakeEntry)
+	if current, _ := as.IsCurrentAccessToken(ctx, acc.ID, next); !current {
+		t.Fatal("without the cache the database token must be used")
+	}
+	if current, _ := as.IsCurrentAccessToken(ctx, acc.ID, token); current {
+		t.Fatal("without the cache the superseded token must still be rejected")
+	}
+
+	// 登出之后即使签名还有效也不能再用
+	if err := as.Logout(ctx, acc.ID); err != nil {
+		t.Fatalf("Logout() err = %v", err)
+	}
+	if current, _ := as.IsCurrentAccessToken(ctx, acc.ID, next); current {
+		t.Fatal("token must be rejected after logout")
+	}
+
+	// 改密码走的是同一条路：旧 access token 失效
+	token2, _, _, err := as.Login(ctx, "alice", "password123")
+	if err != nil {
+		t.Fatalf("Login() err = %v", err)
+	}
+	if err := as.ChangePassword(ctx, acc.ID, "password123", "new-password-123"); err != nil {
+		t.Fatalf("ChangePassword() err = %v", err)
+	}
+	if current, _ := as.IsCurrentAccessToken(ctx, acc.ID, token2); current {
+		t.Fatal("token must be rejected after the password changed")
+	}
+
+	// 不存在的账号、空 token 都不算有效，也不报错
+	if current, err := as.IsCurrentAccessToken(ctx, 9999, token2); err != nil || current {
+		t.Fatalf("unknown account: current=%v err=%v", current, err)
+	}
+	if current, _ := as.IsCurrentAccessToken(ctx, acc.ID, ""); current {
+		t.Fatal("empty token must not be current")
+	}
+}
+
+// 轮换后的 refresh token 隔了一段时间再被拿来用，视为重放：整个账号的会话都被撤销，
+// 连合法客户端手里最新的 refresh token 也刷不动了。
+func TestRefresh_ReuseAfterGraceRevokesSession(t *testing.T) {
+	repo := newMockAccountRepo()
+	as := newServiceWithCache(repo, newFakeCache())
+	mustCreateAccount(t, as, "alice", "password123")
+	ctx := context.Background()
+	clock := time.Now()
+	as.now = func() time.Time { return clock }
+
+	oldRefresh, acc := mustLogin(t, as, "alice", "password123")
+	_, newRefresh, _, err := as.Refresh(ctx, oldRefresh)
+	if err != nil {
+		t.Fatalf("Refresh() err = %v", err)
+	}
+
+	// 合法客户端还能继续刷新
+	_, _, _, err = as.Refresh(ctx, newRefresh)
+	if err != nil {
+		t.Fatalf("legit refresh err = %v", err)
+	}
+	current := repoCurrentRefresh(t, repo, acc.ID)
+
+	clock = clock.Add(reuseGrace + time.Second)
+	if _, _, _, err := as.Refresh(ctx, oldRefresh); !errors.Is(err, apierror.ErrInvalidToken) {
+		t.Fatalf("replay err = %v, want ErrInvalidToken", err)
+	}
+
+	if _, _, _, err := as.Refresh(ctx, current); !errors.Is(err, apierror.ErrInvalidToken) {
+		t.Fatalf("after reuse detection the live refresh token must be revoked too, err = %v", err)
+	}
+	stored, _ := repo.FindByID(ctx, acc.ID)
+	if stored.Token != "" || stored.RefreshToken != "" {
+		t.Fatal("session must be cleared in the database")
+	}
+}
+
+// 轮换后立刻重放（多个标签页同时刷新）：只拒绝这一次，合法会话不受影响。
+func TestRefresh_ReuseWithinGraceKeepsSession(t *testing.T) {
+	repo := newMockAccountRepo()
+	as := newServiceWithCache(repo, newFakeCache())
+	mustCreateAccount(t, as, "alice", "password123")
+	ctx := context.Background()
+
+	oldRefresh, _ := mustLogin(t, as, "alice", "password123")
+	_, newRefresh, _, err := as.Refresh(ctx, oldRefresh)
+	if err != nil {
+		t.Fatalf("Refresh() err = %v", err)
+	}
+	if _, _, _, err := as.Refresh(ctx, oldRefresh); !errors.Is(err, apierror.ErrInvalidToken) {
+		t.Fatalf("immediate replay err = %v, want ErrInvalidToken", err)
+	}
+	if _, _, _, err := as.Refresh(ctx, newRefresh); err != nil {
+		t.Fatalf("legit refresh after an immediate replay err = %v", err)
+	}
+}
+
+func repoCurrentRefresh(t *testing.T, repo *mockAccountRepo, id uint) string {
+	t.Helper()
+	acc, err := repo.FindByID(context.Background(), id)
+	if err != nil {
+		t.Fatalf("FindByID() err = %v", err)
+	}
+	return acc.RefreshToken
 }

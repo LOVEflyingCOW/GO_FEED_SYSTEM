@@ -23,6 +23,7 @@ type SocialService struct {
 	socialRepository  SocialRepo
 	accountRepository account.AccountRepo
 	cache             *redis.Client
+	profileStats      ProfileStats
 }
 
 func NewSocialService(socialRepository SocialRepo, accountRepository account.AccountRepo, cache *redis.Client) *SocialService {
@@ -31,6 +32,11 @@ func NewSocialService(socialRepository SocialRepo, accountRepository account.Acc
 		accountRepository: accountRepository,
 		cache:             cache,
 	}
+}
+
+// SetProfileStats 注入作品与获赞统计的来源；未注入时个人主页里这两项为 0。
+func (ss *SocialService) SetProfileStats(stats ProfileStats) {
+	ss.profileStats = stats
 }
 
 // acquireFollowLock 获取关注分布式锁，返回释放函数；cache 未配置时返回 nil
@@ -232,11 +238,21 @@ func (ss *SocialService) GetProfile(ctx context.Context, accountID, requestAccou
 		isFollowed, _ = ss.socialRepository.IsFollowing(ctx, requestAccountID, accountID)
 	}
 
+	// 作品数按访问者视角统计：本人看自己的主页时连非公开视频也算上，访客只看到公开的。
+	// 获赞数来自视频上的点赞记录，和视频列表页上的数字是同一个口径。
+	var videoCount, likeCount int64
+	if ss.profileStats != nil {
+		videoCount, _ = ss.profileStats.CountByAuthor(ctx, accountID, requestAccountID != accountID)
+		likeCount, _ = ss.profileStats.CountLikesReceived(ctx, accountID)
+	}
+
 	return &GetProfileResponse{
 		AccountID:      accountID,
 		Username:       acc.Username,
 		AvatarURL:      acc.AvatarURL,
 		Bio:            acc.Bio,
+		VideoCount:     videoCount,
+		LikeCount:      likeCount,
 		FollowerCount:  followerCount,
 		FollowingCount: followingCount,
 		IsFollowed:     isFollowed,

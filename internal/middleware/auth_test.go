@@ -1,12 +1,15 @@
 package middleware
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/auth"
 
 	"github.com/gin-gonic/gin"
@@ -16,7 +19,7 @@ import (
 func TestAuthMiddleware_NoAuthHeader(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(AuthMiddleware())
+	router.Use(AuthMiddleware(nil))
 	router.GET("/test", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
@@ -31,7 +34,7 @@ func TestAuthMiddleware_NoAuthHeader(t *testing.T) {
 func TestAuthMiddleware_InvalidBearer(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(AuthMiddleware())
+	router.Use(AuthMiddleware(nil))
 	router.GET("/test", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
@@ -51,7 +54,7 @@ func TestAuthMiddleware_ValidToken(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(AuthMiddleware())
+	router.Use(AuthMiddleware(nil))
 	router.GET("/test", func(c *gin.Context) {
 		accountID, _ := c.Get("accountID")
 		username, _ := c.Get("username")
@@ -70,7 +73,7 @@ func TestAuthMiddleware_ValidToken(t *testing.T) {
 func TestAuthMiddleware_InvalidToken(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(AuthMiddleware())
+	router.Use(AuthMiddleware(nil))
 	router.GET("/test", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
@@ -123,7 +126,7 @@ func TestAuthMiddleware_Combined(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(AuthMiddleware())
+	router.Use(AuthMiddleware(nil))
 	router.Use(RequireAuth())
 	router.GET("/private", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"user": c.GetString("username")})
@@ -250,4 +253,69 @@ func TestRateLimitMiddleware_DifferentIPs(t *testing.T) {
 	req2.RemoteAddr = "10.0.0.2:1234"
 	router.ServeHTTP(w2, req2)
 	assert.Equal(t, http.StatusOK, w2.Code)
+}
+
+// fakeTokenStore 按调用方的意思回答 token 是否仍然有效，并记录被问到的 token。
+type fakeTokenStore struct {
+	current   map[uint]string
+	err       error
+	askedOnce bool
+}
+
+func (f *fakeTokenStore) IsCurrentAccessToken(ctx context.Context, accountID uint, token string) (bool, error) {
+	f.askedOnce = true
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.current[accountID] == token, nil
+}
+
+func authRouterWithStore(store TokenStore) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(AuthMiddleware(store))
+	r.GET("/private", RequireAuth(), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"user": c.GetString("username")})
+	})
+	return r
+}
+
+func doAuthorized(r *gin.Engine, token string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/private", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	return w
+}
+
+// 签名有效但已被登出、刷新或改密码作废的 token 必须被拒绝；只有账号当前登记的那个才放行。
+func TestAuthMiddleware_RejectsSupersededToken(t *testing.T) {
+	auth.SetJWTSecret("token-store-secret")
+	current, err := auth.GenerateToken(7, "alice")
+	assert.NoError(t, err)
+	superseded, err := auth.GenerateToken(7, "alice-older-token")
+	assert.NoError(t, err)
+	store := &fakeTokenStore{current: map[uint]string{7: current}}
+	r := authRouterWithStore(store)
+
+	ok := doAuthorized(r, current)
+	assert.Equal(t, http.StatusOK, ok.Code)
+	assert.Contains(t, ok.Body.String(), "alice")
+
+	rejected := doAuthorized(r, superseded)
+	assert.Equal(t, http.StatusUnauthorized, rejected.Code)
+	assert.Contains(t, rejected.Body.String(), apierror.CodeInvalidToken)
+	assert.True(t, store.askedOnce, "the store must be consulted for a signed token")
+}
+
+// 查不到当前 token（依赖故障）时返回 503 而不是 401：客户端会重试，不会把用户踢出登录。
+func TestAuthMiddleware_StoreFailureIsRetryable(t *testing.T) {
+	auth.SetJWTSecret("token-store-secret")
+	token, err := auth.GenerateToken(7, "alice")
+	assert.NoError(t, err)
+	r := authRouterWithStore(&fakeTokenStore{err: errors.New("redis down")})
+
+	w := doAuthorized(r, token)
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.Contains(t, w.Body.String(), apierror.CodeServiceUnavailable)
 }

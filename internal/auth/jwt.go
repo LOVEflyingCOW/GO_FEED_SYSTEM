@@ -4,13 +4,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"feedsystem_video_go/internal/apierror"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -86,6 +84,8 @@ func GenerateTokenWithRole(accountID uint, username, role string) (string, error
 		Username:  username,
 		Role:      role,
 		RegisteredClaims: jwt.RegisteredClaims{
+			// 每次签发都带一个随机 ID：同一秒内签发的两个 token 也不会相同，刷新后新旧 token 可以区分
+			ID:        newTokenID(),
 			ExpiresAt: jwt.NewNumericDate(now.Add(15 * time.Minute)),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
@@ -98,6 +98,15 @@ func GenerateTokenWithRole(accountID uint, username, role string) (string, error
 		return "", err
 	}
 	return token.SignedString(key)
+}
+
+// newTokenID 生成 token 的唯一标识（JWT ID）。生成失败时返回空串，不影响签发。
+func newTokenID() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
 }
 
 func GenerateRefreshToken(accountID uint) (string, error) {
@@ -129,31 +138,4 @@ func ParseToken(tokenString string) (*Claims, error) {
 	}
 
 	return claims, nil
-}
-
-func JWTMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
-			apierror.AbortWithError(c, apierror.ErrAuthorizationHeaderMissing)
-			return
-		}
-
-		if len(authHeader) < 7 || authHeader[:7] != "Bearer " {
-			apierror.AbortWithError(c, apierror.ErrInvalidAuthorizationFormat)
-			return
-		}
-
-		tokenString := authHeader[7:]
-		claims, err := ParseToken(tokenString)
-		if err != nil {
-			apierror.AbortWithError(c, apierror.ErrInvalidToken)
-			return
-		}
-
-		c.Set("accountID", claims.AccountID)
-		c.Set("username", claims.Username)
-		c.Set("role", claims.Role)
-		c.Next()
-	}
 }

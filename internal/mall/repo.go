@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 
+	"feedsystem_video_go/internal/pkg/dbutil"
+
 	"gorm.io/gorm"
 )
 
@@ -88,7 +90,7 @@ func (r *Repository) ListOnSaleProducts(ctx context.Context, page, limit int, ke
 
 	q := r.db.WithContext(ctx).Model(&Product{}).Where("status = ?", ProductStatusOnSale)
 	if keyword != "" {
-		q = q.Where("title LIKE ?", "%"+keyword+"%")
+		q = q.Where(dbutil.LikeExpr("title"), dbutil.ContainsPattern(keyword))
 	}
 
 	if err := q.Count(&total).Error; err != nil {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"feedsystem_video_go/internal/pkg/dbutil"
+
 	"feedsystem_video_go/internal/message"
 
 	"gorm.io/gorm"
@@ -184,11 +186,11 @@ func (vr *VideoRepository) FindByAccountIDs(ctx context.Context, accountIDs []ui
 func (vr *VideoRepository) FindByTag(ctx context.Context, tag string, limit, offset int) ([]*Video, error) {
 	var videos []*Video
 	err := vr.db.WithContext(ctx).
-		Where("tags = ? OR tags LIKE ? OR tags LIKE ? OR tags LIKE ?",
-			tag,           // 标签本身
-			tag+",%",      // 标签在开头
-			"%,"+tag+",%", // 标签在中间
-			"%,"+tag).     // 标签在结尾
+		Where("tags = ? OR "+dbutil.LikeExpr("tags")+" OR "+dbutil.LikeExpr("tags")+" OR "+dbutil.LikeExpr("tags"),
+			tag,                              // 标签本身
+			dbutil.EscapeLike(tag)+",%",      // 标签在开头
+			"%,"+dbutil.EscapeLike(tag)+",%", // 标签在中间
+			"%,"+dbutil.EscapeLike(tag)).     // 标签在结尾
 		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
 		Order("created_at DESC, id DESC").
 		Offset(offset).
@@ -201,10 +203,10 @@ func (vr *VideoRepository) FindByTag(ctx context.Context, tag string, limit, off
 func (vr *VideoRepository) Search(ctx context.Context, keyword string, limit, offset int) ([]*Video, error) {
 	var videos []*Video
 	err := vr.db.WithContext(ctx).
-		Where("title LIKE ? OR description LIKE ? OR tags LIKE ?",
-			"%"+keyword+"%",
-			"%"+keyword+"%",
-			"%"+keyword+"%").
+		Where("("+dbutil.LikeExpr("title")+" OR "+dbutil.LikeExpr("description")+" OR "+dbutil.LikeExpr("tags")+")",
+			dbutil.ContainsPattern(keyword),
+			dbutil.ContainsPattern(keyword),
+			dbutil.ContainsPattern(keyword)).
 		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
 		Order("created_at DESC, id DESC").
 		Offset(offset).
@@ -226,13 +228,15 @@ func (vr *VideoRepository) FindByIDs(ctx context.Context, ids []uint) ([]*Video,
 	return videos, err
 }
 
-// CountPublicByAuthor 统计用户公开视频的数量。
-func (vr *VideoRepository) CountPublicByAuthor(ctx context.Context, authorID uint) (int64, error) {
+// CountByAuthor 统计用户的视频数量；publicOnly 为 true 时只数公开视频（访客视角），
+// 为 false 时连私有、仅自己可见的也算上（本人视角）。
+func (vr *VideoRepository) CountByAuthor(ctx context.Context, authorID uint, publicOnly bool) (int64, error) {
+	query := vr.db.WithContext(ctx).Model(&Video{}).Where("author_id = ?", authorID)
+	if publicOnly {
+		query = query.Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic)
+	}
 	var count int64
-	err := vr.db.WithContext(ctx).Model(&Video{}).
-		Where("author_id = ?", authorID).
-		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
-		Count(&count).Error
+	err := query.Count(&count).Error
 	return count, err
 }
 

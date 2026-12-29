@@ -21,6 +21,12 @@ type SocialRepo interface {
 	FilterFollowing(ctx context.Context, accountID uint, targetIDs []uint) (map[uint]bool, error)
 }
 
+// ProfileStats 提供个人主页的作品数与获赞数，由视频仓库实现。
+type ProfileStats interface {
+	CountByAuthor(ctx context.Context, authorID uint, publicOnly bool) (int64, error)
+	CountLikesReceived(ctx context.Context, authorID uint) (int64, error)
+}
+
 type SocialRepository struct {
 	db *gorm.DB
 }

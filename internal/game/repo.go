@@ -3,6 +3,8 @@ package game
 import (
 	"context"
 
+	"feedsystem_video_go/internal/pkg/dbutil"
+
 	"gorm.io/gorm"
 )
 
@@ -64,7 +66,7 @@ func (gr *GameRepository) ListGames(ctx context.Context, page, limit int, keywor
 
 	q := gr.db.WithContext(ctx).Model(&Game{})
 	if keyword != "" {
-		q = q.Where("title LIKE ? OR description LIKE ?", "%"+keyword+"%", "%"+keyword+"%")
+		q = q.Where("("+dbutil.LikeExpr("title")+" OR "+dbutil.LikeExpr("description")+")", dbutil.ContainsPattern(keyword), dbutil.ContainsPattern(keyword))
 	}
 
 	if err := q.Count(&total).Error; err != nil {

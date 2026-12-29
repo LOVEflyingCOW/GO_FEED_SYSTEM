@@ -18,7 +18,7 @@ func allErrors() []error {
 		ErrInvalidID, ErrAccountNotFound, ErrAdminRequired, ErrInternalServer, ErrSystemBusy,
 		ErrAccessDenied, ErrInvalidCredentials, ErrPasswordTooShort, ErrPasswordTooLong,
 		ErrUsernameRequired, ErrUsernameInvalid, ErrNoFieldsToUpdate, ErrContentTooLong,
-		ErrTooManyAttempts,
+		ErrTooManyAttempts, ErrServiceUnavailable,
 		ErrCannotFollowSelf, ErrTargetAccountNotFound, ErrNotFollowing, ErrCannotMessageSelf,
 		ErrReceiverNotFound, ErrReplyVideoMismatch,
 		ErrVideoNotFound, ErrVideoUploadFailed, ErrTitleRequired, ErrVideoFileRequired,
@@ -49,7 +49,7 @@ func TestEveryErrorHasUniqueCodeAndStatus(t *testing.T) {
 		status := ClassifyHTTPStatus(err)
 		switch status {
 		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden,
-			http.StatusNotFound, http.StatusConflict, http.StatusTooManyRequests:
+			http.StatusNotFound, http.StatusConflict, http.StatusTooManyRequests, http.StatusServiceUnavailable:
 		case http.StatusInternalServerError:
 			// 只有明确表示服务端故障的错误才允许是 500
 			if err != ErrInternalServer && err != ErrVideoUploadFailed {

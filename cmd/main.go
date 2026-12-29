@@ -3,9 +3,16 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
 	"feedsystem_video_go/internal/account"
 	"feedsystem_video_go/internal/ai"
-	"feedsystem_video_go/internal/ai/factory"
+	aifactory "feedsystem_video_go/internal/ai/factory"
 	aireliable "feedsystem_video_go/internal/ai/reliable"
 	"feedsystem_video_go/internal/aichat"
 	"feedsystem_video_go/internal/aicreate"
@@ -42,12 +49,6 @@ import (
 	"feedsystem_video_go/internal/videoai"
 	"feedsystem_video_go/internal/videoai/vectorindex"
 	"feedsystem_video_go/internal/worker"
-	"fmt"
-	"log"
-	"net/http"
-	"os"
-	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -230,6 +231,7 @@ func main() {
 
 	//初始化社交模块（关注功能）
 	socialService := social.NewSocialService(socialRepo, accountRepo, redisClient)
+	socialService.SetProfileStats(videoRepo)
 	socialHandler := social.NewSocialHandler(socialService)
 	log.Printf("Social module initialized")
 
@@ -626,6 +628,7 @@ func main() {
 		profileHandler,
 		metricsHandler,
 	)
+	rtr.SetTokenStore(accountService)
 	// 可选能力必须在注册路由前注入，否则 admin 路由不会挂载
 	if aiAnalyzeMQ != nil {
 		rtr.SetAnalyzeMQ(aiAnalyzeMQ)

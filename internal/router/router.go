@@ -29,6 +29,7 @@ import (
 )
 
 type Router struct {
+	tokenStore        middleware.TokenStore
 	accountHandler    *account.AccountHandler
 	videoHandler      *video.VideoHandler
 	likeHandler       *like.LikeHandler
@@ -154,6 +155,11 @@ func NewRouter(
 	}
 }
 
+// SetTokenStore 注入“当前有效 access token”的来源；注入后登出、改密码、刷新过的旧 token 立刻失效。
+func (r *Router) SetTokenStore(store middleware.TokenStore) {
+	r.tokenStore = store
+}
+
 // 每个路由的限流与请求体上限。计数在进程内存里，按实例独立。
 const (
 	authRequestLimit    = 20 // 登录、注册：每个 IP 每分钟
@@ -171,7 +177,7 @@ const (
 func (r *Router) RegisterRoutes(engine *gin.Engine) {
 	// 跨域、安全响应头和请求体默认上限由 main.go 注册为全局中间件
 	api := engine.Group("/api/v1")
-	api.Use(middleware.AuthMiddleware())
+	api.Use(middleware.AuthMiddleware(r.tokenStore))
 
 	account := api.Group("/account")
 	{

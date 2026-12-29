@@ -3,6 +3,8 @@ package account
 import (
 	"context"
 
+	"feedsystem_video_go/internal/pkg/dbutil"
+
 	"gorm.io/gorm"
 )
 
@@ -159,7 +161,7 @@ func (ar *AccountRepository) FindByIDs(ctx context.Context, ids []uint) ([]*Acco
 func (ar *AccountRepository) SearchByUsername(ctx context.Context, keyword string, limit int) ([]*Account, error) {
 	var accounts []*Account
 	if err := ar.db.WithContext(ctx).
-		Where("username LIKE ?", "%"+keyword+"%").
+		Where(dbutil.LikeExpr("username"), dbutil.ContainsPattern(keyword)).
 		Limit(limit).
 		Find(&accounts).Error; err != nil {
 		return nil, err
@@ -173,7 +175,7 @@ func (ar *AccountRepository) SearchByIDs(ctx context.Context, ids []uint, keywor
 	query := ar.db.WithContext(ctx).Where("id IN ?", ids)
 
 	if keyword != "" {
-		query = query.Where("username LIKE ?", "%"+keyword+"%")
+		query = query.Where(dbutil.LikeExpr("username"), dbutil.ContainsPattern(keyword))
 	}
 
 	if err := query.Limit(limit).Find(&accounts).Error; err != nil {

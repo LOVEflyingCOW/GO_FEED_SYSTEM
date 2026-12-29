@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,10 @@ import (
 const (
 	accessTokenTTL  = 24 * time.Hour
 	refreshTokenTTL = 7 * 24 * time.Hour
+
+	// reuseGrace 是 refresh token 轮换后、旧 token 再次出现不触发撤销的时间窗。
+	// 多标签页同时刷新时会短暂地重放旧 token，这段时间内只拒绝不撤销；超过之后仍用旧 token 就按重放处理。
+	reuseGrace = 30 * time.Second
 
 	maxBioLength = 255 // 与 accounts.bio 的 varchar(255) 对齐
 )
@@ -75,11 +80,15 @@ func isDuplicateKey(err error) bool {
 	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1062
 }
 
+// cacheTimeout 是单次缓存操作的上限：缓存慢不能拖住整个请求。
+const cacheTimeout = 50 * time.Millisecond
+
 type AccountService struct {
 	accountRepository AccountRepo
 	cache             accountCache
 	baseURL           string
 	uploadDir         string
+	now               func() time.Time // 当前时间，测试里可以拨动
 }
 
 func NewAccountService(accountRepository AccountRepo, cache *redis.Client, baseURL string) *AccountService {
@@ -101,6 +110,7 @@ func newAccountService(accountRepository AccountRepo, cache accountCache, baseUR
 		cache:             cache,
 		baseURL:           baseURL,
 		uploadDir:         defaultUploadDir,
+		now:               time.Now,
 	}
 }
 
@@ -169,7 +179,7 @@ func (as *AccountService) Rename(ctx context.Context, accountID uint, newUsernam
 	}
 
 	if as.cache != nil {
-		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		cacheCtx, cancel := context.WithTimeout(ctx, cacheTimeout)
 		defer cancel()
 		if err := as.cache.SetBytes(cacheCtx, as.cache.Key("account:%d", accountID), []byte(token), accessTokenTTL); err != nil {
 			logger.Warn("AccountService", "failed to set cache: %v", err)
@@ -303,7 +313,7 @@ func (as *AccountService) storeTokens(ctx context.Context, accountID uint, acces
 		return
 	}
 
-	cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	cacheCtx, cancel := context.WithTimeout(ctx, cacheTimeout)
 	defer cancel()
 	accountIDStr := []byte(strconv.FormatUint(uint64(accountID), 10))
 
@@ -318,6 +328,32 @@ func (as *AccountService) storeTokens(ctx context.Context, accountID uint, acces
 	}
 }
 
+// IsCurrentAccessToken 判断 token 是不是该账号当前有效的 access token。
+// 先看缓存里登记的最新 token，缓存里没有再查数据库；两边都对不上说明账号已经登出、改过密码或在别处刷新过，
+// 这个 token 即使签名有效、还没过期，也不能再用。
+func (as *AccountService) IsCurrentAccessToken(ctx context.Context, accountID uint, token string) (bool, error) {
+	if token == "" {
+		return false, nil
+	}
+
+	if as.cache != nil {
+		cacheCtx, cancel := context.WithTimeout(ctx, cacheTimeout)
+		defer cancel()
+		if current, err := as.cache.GetBytes(cacheCtx, as.cache.Key("account:%d", accountID)); err == nil {
+			return subtle.ConstantTimeCompare(current, []byte(token)) == 1, nil
+		}
+	}
+
+	acc, err := as.FindByID(ctx, accountID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return subtle.ConstantTimeCompare([]byte(acc.Token), []byte(token)) == 1, nil
+}
+
 // Logout 登出：清空库里的 token，并作废当前 refresh token 的反查记录
 func (as *AccountService) Logout(ctx context.Context, accountID uint) error {
 	var currentRefreshToken string
@@ -330,7 +366,7 @@ func (as *AccountService) Logout(ctx context.Context, accountID uint) error {
 	}
 
 	if as.cache != nil {
-		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		cacheCtx, cancel := context.WithTimeout(ctx, cacheTimeout)
 		defer cancel()
 		_ = as.cache.Del(cacheCtx, as.cache.Key("account:%d", accountID))
 		_ = as.cache.Del(cacheCtx, as.cache.Key("account:%d:refresh", accountID))
@@ -353,11 +389,21 @@ func (as *AccountService) Refresh(ctx context.Context, refreshToken string) (str
 		return "", "", nil, apierror.ErrInvalidToken
 	}
 
-	cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	cacheCtx, cancel := context.WithTimeout(ctx, cacheTimeout)
 	defer cancel()
 
 	b, err := as.cache.GetBytes(cacheCtx, as.cache.Key("refresh:%s", refreshToken))
 	if err != nil {
+		return "", "", nil, apierror.ErrInvalidToken
+	}
+
+	// 已经轮换过的 token 又出现了：轮换后不久的是多标签页同时刷新，只拒绝；
+	// 隔了很久还拿来用就是重放，撤销整个账号的会话，让持有旧 token 的一方也登出。
+	if reusedID, rotatedAt, rotated := parseRotatedMarker(b); rotated {
+		if as.now().Sub(rotatedAt) > reuseGrace {
+			as.revokeSession(cacheCtx, reusedID)
+			logger.Warn("AccountService", "refresh token reuse detected, session revoked: account=%d", reusedID)
+		}
 		return "", "", nil, apierror.ErrInvalidToken
 	}
 
@@ -405,9 +451,54 @@ func (as *AccountService) Refresh(ctx context.Context, refreshToken string) (str
 	if err := as.cache.SetBytes(cacheCtx, as.cache.Key("account:%d:refresh", acc.ID), []byte(newRefreshToken), refreshTokenTTL); err != nil {
 		logger.Warn("AccountService", "failed to set refresh cache: %v", err)
 	}
-	_ = as.cache.Del(cacheCtx, as.cache.Key("refresh:%s", refreshToken))
+	as.markRotated(cacheCtx, acc.ID, refreshToken)
 
 	return newToken, newRefreshToken, acc, nil
+}
+
+// rotatedMarker 是轮换后留在旧 refresh token 位置上的标记：值形如 "rotated:<账号ID>:<轮换时间>"。
+// 合法客户端不会再用旧 token；它再次出现就说明有人在重放。
+const rotatedMarker = "rotated:"
+
+// markRotated 把刚轮换掉的 refresh token 标记为“已轮换”，而不是直接删掉：之后它再被拿来刷新就能识别出重放。
+func (as *AccountService) markRotated(ctx context.Context, accountID uint, refreshToken string) {
+	value := []byte(rotatedMarker + strconv.FormatUint(uint64(accountID), 10) + ":" + strconv.FormatInt(as.now().Unix(), 10))
+	if err := as.cache.SetBytes(ctx, as.cache.Key("refresh:%s", refreshToken), value, refreshTokenTTL); err != nil {
+		logger.Warn("AccountService", "failed to mark rotated refresh token: %v", err)
+	}
+}
+
+// parseRotatedMarker 解析轮换标记，返回账号 ID 和轮换时间；不是标记时 ok 为 false。
+func parseRotatedMarker(value []byte) (accountID uint, rotatedAt time.Time, ok bool) {
+	text := string(value)
+	if !strings.HasPrefix(text, rotatedMarker) {
+		return 0, time.Time{}, false
+	}
+	idText, atText, found := strings.Cut(strings.TrimPrefix(text, rotatedMarker), ":")
+	if !found {
+		return 0, time.Time{}, false
+	}
+	id, err := strconv.ParseUint(idText, 10, 64)
+	at, errAt := strconv.ParseInt(atText, 10, 64)
+	if err != nil || errAt != nil || id == 0 {
+		return 0, time.Time{}, false
+	}
+	return uint(id), time.Unix(at, 0), true
+}
+
+// revokeSession 撤销账号的整条会话：数据库里的 token、缓存里的登记和反查全部清掉，所有设备都要重新登录。
+func (as *AccountService) revokeSession(ctx context.Context, accountID uint) {
+	if acc, err := as.FindByID(ctx, accountID); err == nil && acc != nil {
+		if acc.RefreshToken != "" && as.cache != nil {
+			_ = as.cache.Del(ctx, as.cache.Key("refresh:%s", acc.RefreshToken))
+		}
+	}
+	if err := as.accountRepository.Logout(ctx, accountID); err != nil {
+		logger.Warn("AccountService", "failed to revoke session in database: account=%d err=%v", accountID, err)
+	}
+	if as.cache != nil {
+		_ = as.cache.Del(ctx, as.cache.Key("account:%d", accountID), as.cache.Key("account:%d:refresh", accountID))
+	}
 }
 
 // UploadAvatar 上传头像

@@ -351,3 +351,45 @@ func TestSearchFriends_EmptyFollowing(t *testing.T) {
 func (m *mockSocialRepo) FilterFollowing(ctx context.Context, accountID uint, targetIDs []uint) (map[uint]bool, error) {
 	return map[uint]bool{}, nil
 }
+
+// mockProfileStats 记录作品数统计用的视角参数。
+type mockProfileStats struct {
+	videoCount int64
+	likeCount  int64
+	publicOnly []bool
+}
+
+func (m *mockProfileStats) CountByAuthor(ctx context.Context, authorID uint, publicOnly bool) (int64, error) {
+	m.publicOnly = append(m.publicOnly, publicOnly)
+	return m.videoCount, nil
+}
+
+func (m *mockProfileStats) CountLikesReceived(ctx context.Context, authorID uint) (int64, error) {
+	return m.likeCount, nil
+}
+
+// 个人主页的作品数与获赞数来自统计来源：访客只数公开视频，本人连非公开的也算上。
+func TestGetProfile_Stats(t *testing.T) {
+	svc, _, accountRepo := newTestSocialService()
+	u1, _ := accountRepo.FindByUsername(context.Background(), "user1")
+	u2, _ := accountRepo.FindByUsername(context.Background(), "user2")
+	stats := &mockProfileStats{videoCount: 7, likeCount: 42}
+	svc.SetProfileStats(stats)
+
+	visitor, err := svc.GetProfile(context.Background(), u2.ID, u1.ID)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(7), visitor.VideoCount)
+	assert.Equal(t, int64(42), visitor.LikeCount)
+
+	self, err := svc.GetProfile(context.Background(), u2.ID, u2.ID)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(7), self.VideoCount)
+	assert.Equal(t, []bool{true, false}, stats.publicOnly)
+
+	// 没有注入统计来源时两项为 0，接口照常可用
+	svc.SetProfileStats(nil)
+	bare, err := svc.GetProfile(context.Background(), u2.ID, 0)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(0), bare.VideoCount)
+	assert.Equal(t, int64(0), bare.LikeCount)
+}

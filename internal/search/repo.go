@@ -10,9 +10,11 @@ import (
 )
 
 type SearchHistory struct {
-	ID        uint      `gorm:"primaryKey"`
-	AccountID uint      `json:"account_id"`
-	Keyword   string    `json:"keyword"`
+	ID uint `gorm:"primaryKey"`
+	// 同一个用户搜索同一个词只有一条记录，再次搜索时刷新 created_at；
+	// 历史列表因此不会出现重复，也不必先取 limit 条再去重。
+	AccountID uint      `gorm:"uniqueIndex:uk_search_history_account_keyword" json:"account_id"`
+	Keyword   string    `gorm:"uniqueIndex:uk_search_history_account_keyword;type:varchar(255)" json:"keyword"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -24,24 +26,25 @@ func NewSearchRepository(db *gorm.DB) *SearchRepository {
 	return &SearchRepository{db: db}
 }
 
+// RecordSearch 记录一次搜索：登录用户的历史按 (account_id, keyword) upsert，匿名用户只计入热门搜索。
 func (sr *SearchRepository) RecordSearch(ctx context.Context, accountID uint, keyword string) error {
-	history := &SearchHistory{
-		AccountID: accountID,
-		Keyword:   keyword,
-	}
-
-	// 记录搜索历史
-	if err := sr.db.WithContext(ctx).Create(history).Error; err != nil {
-		return err
-	}
-
-	// 更新热门搜索统计（持久化）
-	return sr.updateHotSearch(ctx, keyword)
+	return sr.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if accountID > 0 {
+			history := &SearchHistory{AccountID: accountID, Keyword: keyword}
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "account_id"}, {Name: "keyword"}},
+				DoUpdates: clause.Assignments(map[string]interface{}{"created_at": time.Now()}),
+			}).Create(history).Error; err != nil {
+				return err
+			}
+		}
+		return updateHotSearch(tx, keyword)
+	})
 }
 
 // updateHotSearch 更新热门搜索统计：使用数据库原子 upsert，避免读改写竞态
-func (sr *SearchRepository) updateHotSearch(ctx context.Context, keyword string) error {
-	return sr.db.WithContext(ctx).Clauses(clause.OnConflict{
+func updateHotSearch(db *gorm.DB, keyword string) error {
+	return db.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "keyword"}},
 		DoUpdates: clause.Assignments(map[string]interface{}{
 			"count":      gorm.Expr("count + ?", 1),

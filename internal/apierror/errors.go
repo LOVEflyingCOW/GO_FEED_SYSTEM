@@ -40,6 +40,7 @@ const (
 	CodeNoFieldsToUpdate    = "NO_FIELDS_TO_UPDATE"
 	CodeContentTooLong      = "CONTENT_TOO_LONG"
 	CodeTooManyAttempts     = "TOO_MANY_ATTEMPTS"
+	CodeServiceUnavailable  = "SERVICE_UNAVAILABLE"
 
 	CodeCannotFollowSelf      = "CANNOT_FOLLOW_SELF"
 	CodeTargetAccountNotFound = "TARGET_ACCOUNT_NOT_FOUND"
@@ -146,6 +147,8 @@ var (
 	ErrNoFieldsToUpdate   = newErr(CodeNoFieldsToUpdate, "no fields to update")
 	ErrContentTooLong     = newErr(CodeContentTooLong, "content is too long")
 	ErrTooManyAttempts    = newErr(CodeTooManyAttempts, "too many attempts, please retry later")
+	// 依赖暂时不可用（如校验 token 的存储连不上）：返回 503 让客户端稍后重试，而不是当成登录失效
+	ErrServiceUnavailable = newErr(CodeServiceUnavailable, "service temporarily unavailable, please retry")
 )
 
 // 社交与私信相关错误
@@ -270,6 +273,8 @@ var statusByCode = map[string]int{
 
 	CodeSystemBusy:      http.StatusTooManyRequests,
 	CodeTooManyAttempts: http.StatusTooManyRequests,
+
+	CodeServiceUnavailable: http.StatusServiceUnavailable,
 
 	CodeInternal:          http.StatusInternalServerError,
 	CodeVideoUploadFailed: http.StatusInternalServerError,
