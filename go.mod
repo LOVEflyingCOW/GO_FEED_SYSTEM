@@ -2,8 +2,6 @@ module feedsystem_video_go
 
 go 1.26.1
 
-toolchain go1.26.12
-
 require (
 	github.com/elastic/go-elasticsearch/v8 v8.13.1
 	github.com/gin-gonic/gin v1.12.0

@@ -1,136 +1,280 @@
+# feedsystem_video_go one-click launcher. Called by start.bat; see start.bat for the modes.
+# Messages are English on purpose: Windows PowerShell 5.1 reads BOM-less scripts as ANSI, so Chinese text here would be garbled.
 param(
-    [switch]$SkipDeps,
-    [switch]$NoPull,
-    [switch]$SkipInstall
+    [ValidateSet('dev', 'docker', 'check', 'stop')]
+    [string]$Mode = 'dev',
+    [switch]$SkipDeps,      # dev mode: do not touch docker compose, dependencies are assumed to be running
+    [switch]$SkipInstall,   # dev mode: do not run npm install
+    [switch]$NoBrowser,     # do not open the browser at the end
+    [switch]$NoPull         # dev mode: docker compose up --pull never
 )
 
-$ErrorActionPreference = 'Stop'
-
+$ErrorActionPreference = 'Continue'
 $root = $PSScriptRoot
 $frontend = Join-Path $root 'frontend'
 $backendPort = 8081
 $webPort = 3000
+$dockerWebHostPort = 8088
+$envFile = Join-Path $root '.env'
+
+function Write-Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
+function Write-Ok($text)   { Write-Host "[OK]   $text" -ForegroundColor Green }
+function Write-Warn($text) { Write-Host "[WARN] $text" -ForegroundColor Yellow }
+function Write-Fail($text) { Write-Host "[FAIL] $text" -ForegroundColor Red }
 
 function Test-Port {
     param([int]$Port)
     $tcp = New-Object System.Net.Sockets.TcpClient
     try {
         $iar = $tcp.BeginConnect('127.0.0.1', $Port, $null, $null)
-        $ok = $iar.AsyncWaitHandle.WaitOne(800)
-        if ($ok) {
-            $tcp.EndConnect($iar)
-            return $true
-        }
+        if ($iar.AsyncWaitHandle.WaitOne(800)) { $tcp.EndConnect($iar); return $true }
         return $false
-    }
-    catch {
-        return $false
-    }
-    finally {
-        try { $tcp.Close() } catch { }
-    }
+    } catch { return $false } finally { try { $tcp.Close() } catch { } }
 }
 
-function Wait-Port {
-    param(
-        [int]$Port,
-        [string]$Name,
-        [int]$TimeoutSec = 180
-    )
-    Write-Host "Waiting for $Name (localhost:$Port) ..." -ForegroundColor Cyan
+function Test-Http {
+    param([string]$Url)
+    try {
+        $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3
+        return ($resp.StatusCode -eq 200)
+    } catch { return $false }
+}
+
+# Waits until a script block returns $true, printing a dot every few seconds.
+function Wait-Until {
+    param([string]$Name, [int]$TimeoutSec, [scriptblock]$Probe)
+    Write-Host -NoNewline "      waiting for $Name "
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $lastDot = Get-Date
     while ((Get-Date) -lt $deadline) {
-        if (Test-Port $Port) {
-            Write-Host "[OK] $Name is ready" -ForegroundColor Green
-            return $true
-        }
+        if (& $Probe) { Write-Host ''; Write-Ok "$Name is ready"; return $true }
+        if (((Get-Date) - $lastDot).TotalSeconds -ge 5) { Write-Host -NoNewline '.'; $lastDot = Get-Date }
         Start-Sleep -Seconds 2
     }
-    Write-Host "[FAIL] $Name not ready within ${TimeoutSec}s" -ForegroundColor Red
+    Write-Host ''
+    Write-Fail "$Name not ready within ${TimeoutSec}s"
     return $false
 }
 
-Write-Host ""
-Write-Host "==============================================" -ForegroundColor Cyan
-Write-Host "  feedsystem_video_go launcher" -ForegroundColor Cyan
-Write-Host "==============================================" -ForegroundColor Cyan
-Write-Host ""
-
-if ($SkipDeps) {
-    Write-Host "SkipDeps: dependencies will NOT be started. Assume they are already running." -ForegroundColor Yellow
-}
-if ($NoPull) {
-    Write-Host "NoPull: docker images will NOT be pulled." -ForegroundColor Yellow
+function New-RandomSecret {
+    param([int]$Bytes = 32)
+    $buffer = New-Object byte[] $Bytes
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($buffer)
+    return -join ($buffer | ForEach-Object { $_.ToString('x2') })
 }
 
-foreach ($cmd in @('go', 'node', 'npm')) {
-    if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
-        Write-Host "[FAIL] command not found: $cmd. Please install it and add to PATH." -ForegroundColor Red
-        exit 1
-    }
-}
-
-if (-not $SkipDeps) {
-    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-        Write-Host "[FAIL] command not found: docker. Use -SkipDeps if dependencies are already running." -ForegroundColor Red
-        exit 1
-    }
-
-    if ($NoPull) {
-        Write-Host "==> Starting dependency containers (docker compose up -d --pull never) ..." -ForegroundColor Cyan
-        docker compose up -d --pull never
-    }
-    else {
-        Write-Host "==> Starting dependency containers (docker compose up -d) ..." -ForegroundColor Cyan
-        docker compose up -d
-    }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "[FAIL] docker compose failed. Make sure Docker is running." -ForegroundColor Red
-        exit 1
-    }
-
-    $deps = @(
-        @{ Port = 3307; Name = 'MySQL' },
-        @{ Port = 6379; Name = 'Redis' },
-        @{ Port = 5672; Name = 'RabbitMQ' },
-        @{ Port = 9200; Name = 'Elasticsearch' }
-    )
-    foreach ($d in $deps) {
-        if (-not (Wait-Port $d.Port $d.Name)) {
-            exit 1
+# Reads a KEY=VALUE file into a hashtable (comments and blank lines ignored).
+function Read-DotEnv {
+    param([string]$Path)
+    $map = @{}
+    if (Test-Path $Path) {
+        foreach ($line in Get-Content $Path) {
+            $trimmed = $line.Trim()
+            if ($trimmed -eq '' -or $trimmed.StartsWith('#')) { continue }
+            $idx = $trimmed.IndexOf('=')
+            if ($idx -lt 1) { continue }
+            $map[$trimmed.Substring(0, $idx).Trim()] = $trimmed.Substring($idx + 1).Trim()
         }
     }
+    return $map
 }
 
-if (-not $SkipInstall -and -not (Test-Path (Join-Path $frontend 'node_modules'))) {
-    Write-Host "==> First run: installing frontend dependencies (npm install) ..." -ForegroundColor Cyan
-    Push-Location $frontend
-    npm install
-    $installCode = $LASTEXITCODE
-    Pop-Location
-    if ($installCode -ne 0) {
-        Write-Host "[FAIL] npm install failed" -ForegroundColor Red
-        exit 1
+# Makes sure .env exists and has every required key with a non-empty value; generated values are written into it.
+function Ensure-DotEnv {
+    param([string[]]$RequiredKeys)
+    if (-not (Test-Path $envFile)) {
+        $template = Join-Path $root '.env.example'
+        if (Test-Path $template) { Copy-Item $template $envFile; Write-Ok 'created .env from .env.example' }
+        else { New-Item -ItemType File -Path $envFile | Out-Null; Write-Ok 'created empty .env' }
     }
+    $existing = Read-DotEnv $envFile
+    $added = @()
+    foreach ($key in $RequiredKeys) {
+        $missing = -not $existing.ContainsKey($key) -or [string]::IsNullOrWhiteSpace($existing[$key])
+        if (-not $missing) { continue }
+        if ($key -eq 'JWT_SECRET') {
+            if ($existing.ContainsKey('JWT_SECRET')) {
+                # the template ships an empty "JWT_SECRET=" line: fill it in instead of appending a duplicate
+                $secret = New-RandomSecret 32
+                (Get-Content $envFile) -replace '^\s*JWT_SECRET\s*=\s*$', ("JWT_SECRET=" + $secret) | Set-Content $envFile
+            } else {
+                Add-Content $envFile ("`nJWT_SECRET=" + (New-RandomSecret 32))
+            }
+        } else {
+            Add-Content $envFile ("`n# generated by start.ps1 on " + (Get-Date -Format 'yyyy-MM-dd'))
+            Add-Content $envFile ("{0}={1}" -f $key, (New-RandomSecret 12))
+        }
+        $added += $key
+    }
+    if ($added.Count -gt 0) { Write-Ok ("generated missing secrets in .env: " + ($added -join ', ')) }
+    else { Write-Ok '.env already has every required key' }
 }
 
-Write-Host "==> Starting backend (go run ./cmd) ..." -ForegroundColor Cyan
-Start-Process powershell -ArgumentList @('-NoExit', '-Command', 'go run ./cmd') -WorkingDirectory $root
-
-Write-Host "==> Starting frontend (npm run dev) ..." -ForegroundColor Cyan
-Start-Process powershell -ArgumentList @('-NoExit', '-Command', 'npm run dev') -WorkingDirectory $frontend
-
-if (-not (Wait-Port $backendPort 'backend API')) {
-    exit 1
-}
-if (-not (Wait-Port $webPort 'frontend web')) {
-    exit 1
+function Ensure-Docker {
+    docker info *> $null
+    if ($LASTEXITCODE -eq 0) { Write-Ok 'docker is running'; return $true }
+    $dockerDesktop = 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
+    if (-not (Test-Path $dockerDesktop)) { Write-Fail 'docker is not running and Docker Desktop was not found'; return $false }
+    Write-Step 'docker is not running, starting Docker Desktop (note: containers with a restart policy may come up too)'
+    Start-Process $dockerDesktop
+    return (Wait-Until 'docker engine' 180 { docker info *> $null; return ($LASTEXITCODE -eq 0) })
 }
 
-Write-Host "==> Opening browser http://localhost:$webPort" -ForegroundColor Cyan
-Start-Process "http://localhost:$webPort"
+function Ensure-GoEnv {
+    # Only this process is affected. GOSUMDB=off (a common local setting) refuses the checksum-verified download of
+    # modules and toolchains, so the go commands started here use the Chinese mirrors instead.
+    $env:GOTOOLCHAIN = 'local'   # ask the installed go, do not let a go.mod toolchain line switch first
+    $sumdb = (go env GOSUMDB)
+    Remove-Item Env:GOTOOLCHAIN -ErrorAction SilentlyContinue
+    if ($sumdb -eq 'off') { $env:GOSUMDB = 'sum.golang.google.cn' }
+    if (-not $env:GOPROXY) { $env:GOPROXY = 'https://goproxy.cn,direct' }
+}
 
-Write-Host ""
-Write-Host "All started. Web: http://localhost:$webPort" -ForegroundColor Green
-Write-Host "Backend API: http://localhost:$backendPort" -ForegroundColor Green
-Write-Host "To stop: close the console windows and run docker compose down" -ForegroundColor DarkGray
+function Stop-DevStack {
+    Write-Step 'stopping backend/frontend windows'
+    foreach ($title in @('feedsystem-backend', 'feedsystem-frontend')) {
+        taskkill /F /T /FI "WINDOWTITLE eq $title*" *> $null
+    }
+    if (Test-Port $backendPort) { Write-Warn "port $backendPort is still in use: another process is listening there" }
+    Write-Ok 'backend/frontend stopped'
+    if (Test-Path (Join-Path $root 'docker-compose.yml')) {
+        Write-Step 'stopping dependency containers (docker compose stop, data is kept)'
+        docker compose stop | Out-Host
+        Write-Ok 'dependency containers stopped (start.bat brings them back)'
+    }
+    return 0
+}
+
+function Invoke-Check {
+    $problems = 0
+    if (Get-Command go -ErrorAction SilentlyContinue) { Ensure-GoEnv }
+    foreach ($cmd in @('go', 'node', 'npm')) {
+        if (Get-Command $cmd -ErrorAction SilentlyContinue) {
+            $version = switch ($cmd) { 'go' { (go version) } default { & $cmd --version } }
+            Write-Ok ("{0}: {1}" -f $cmd, $version)
+        } else { Write-Fail "command not found: $cmd"; $problems++ }
+    }
+    if (Get-Command go -ErrorAction SilentlyContinue) {
+        Ensure-GoEnv
+        $tv = go version
+        if ($tv -match 'go1\.(\d+)' -and [int]$Matches[1] -lt 26) { Write-Fail "Go 1.26+ is required, found $tv"; $problems++ }
+    }
+    if (Get-Command docker -ErrorAction SilentlyContinue) {
+        docker info *> $null
+        if ($LASTEXITCODE -eq 0) { Write-Ok 'docker: running' }
+        else { Write-Warn 'docker: installed but not running (start.bat will start Docker Desktop)'; $problems++ }
+    } else { Write-Fail 'command not found: docker'; $problems++ }
+    $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    if ($ffmpeg) { Write-Ok ('ffmpeg: ' + $ffmpeg.Source) } else { Write-Warn 'ffmpeg not found: video upload needs it (cover extraction)' }
+    Ensure-DotEnv @('JWT_SECRET')
+    $settings = Read-DotEnv $envFile
+    if ($settings['JWT_SECRET'] -and $settings['JWT_SECRET'].Length -lt 32) { Write-Fail 'JWT_SECRET must be at least 32 characters'; $problems++ }
+    else { Write-Ok 'JWT_SECRET is set' }
+    if (Test-Path (Join-Path $frontend 'node_modules')) { Write-Ok 'frontend dependencies installed' }
+    else { Write-Warn 'frontend/node_modules missing: start.bat will run npm ci' }
+    if ($problems -eq 0) { Write-Ok 'environment is ready: run start.bat'; return 0 }
+    Write-Fail "$problems problem(s) found"
+    return 1
+}
+
+function Invoke-DockerMode {
+    if (-not (Ensure-Docker)) { return 1 }
+    Ensure-DotEnv @('JWT_SECRET', 'MYSQL_ROOT_PASSWORD', 'APP_DB_PASSWORD', 'REDIS_PASSWORD', 'RABBITMQ_PASSWORD')
+    $compose = @('compose', '--env-file', '.env', '-f', 'deploy/compose.yaml')
+    Write-Step 'building images and starting the stack (the first build takes a few minutes)'
+    Push-Location $root
+    try {
+        docker @compose up -d --build | Out-Host
+        if ($LASTEXITCODE -ne 0) { Write-Fail 'docker compose up failed'; return 1 }
+    } finally { Pop-Location }
+    if (-not (Wait-Until "web http://localhost:$dockerWebHostPort" 240 { Test-Http "http://localhost:$dockerWebHostPort/api/v1/feed?limit=1" })) { return 1 }
+    Write-Step 'smoke test (the stack runs cmd/e2e by itself once the backend is healthy), last lines:'
+    Push-Location $root
+    try { docker @compose logs --no-log-prefix --tail 3 smoke | Out-Host } finally { Pop-Location }
+    Write-Host ''
+    Write-Ok "web:      http://localhost:$dockerWebHostPort"
+    Write-Ok 'metrics:  http://localhost:9090/metrics'
+    Write-Host 'stop with: docker compose --env-file .env -f deploy/compose.yaml down   (add -v to delete the data)' -ForegroundColor DarkGray
+    if (-not $NoBrowser) { Start-Process "http://localhost:$dockerWebHostPort" }
+    return 0
+}
+
+function Invoke-DevMode {
+    if (-not $SkipDeps -and -not (Ensure-Docker)) { return 1 }
+    Ensure-DotEnv @('JWT_SECRET')
+    if (-not $SkipDeps) {
+        Write-Step 'starting dependency containers (docker compose up -d)'
+        Push-Location $root
+        try {
+            if ($NoPull) { docker compose up -d --pull never | Out-Host } else { docker compose up -d | Out-Host }
+            $code = $LASTEXITCODE
+        } finally { Pop-Location }
+        if ($code -ne 0) { Write-Fail 'docker compose failed'; return 1 }
+        $deps = @(
+            @{ Name = 'MySQL';         Port = 3307; Required = $true },
+            @{ Name = 'Redis';         Port = 6379; Required = $true },
+            @{ Name = 'RabbitMQ';      Port = 5672; Required = $true },
+            @{ Name = 'Elasticsearch'; Port = 9200; Required = $false }
+        )
+        foreach ($d in $deps) {
+            $ready = Wait-Until $d.Name 180 { Test-Port $d.Port }
+            if ($ready) { continue }
+            if ($d.Required) { Write-Fail "$($d.Name) is required (see: docker compose logs $($d.Name.ToLower()))"; return 1 }
+            Write-Warn "$($d.Name) not ready: search falls back to MySQL"
+        }
+    }
+
+    Ensure-GoEnv
+    if (-not $SkipInstall -and -not (Test-Path (Join-Path $frontend 'node_modules'))) {
+        Write-Step 'first run: installing frontend dependencies'
+        Push-Location $frontend
+        try {
+            if (Test-Path (Join-Path $frontend 'package-lock.json')) { npm ci --no-audit --no-fund | Out-Host } else { npm install --no-audit --no-fund | Out-Host }
+            $code = $LASTEXITCODE
+        } finally { Pop-Location }
+        if ($code -ne 0) { Write-Fail 'npm install failed'; return 1 }
+        Write-Ok 'frontend dependencies installed'
+    }
+
+    if (Test-Port $backendPort) { Write-Warn "port $backendPort is already in use: the backend window will fail to bind, stop that process first" }
+    Write-Step 'starting backend in a new window (go run ./cmd; migrations run at startup)'
+    Start-Process powershell -WorkingDirectory $root -ArgumentList @(
+        '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+        '$Host.UI.RawUI.WindowTitle = ''feedsystem-backend''; go run ./cmd'
+    )
+    if (-not (Wait-Until "backend http://localhost:$backendPort/healthz" 240 { Test-Http "http://localhost:$backendPort/healthz" })) {
+        Write-Warn 'check the backend window: common causes are MySQL not ready, a failed migration, or JWT_SECRET missing'
+        return 1
+    }
+
+    Write-Step 'starting frontend in a new window (npm run dev)'
+    Start-Process powershell -WorkingDirectory $frontend -ArgumentList @(
+        '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+        '$Host.UI.RawUI.WindowTitle = ''feedsystem-frontend''; npm run dev'
+    )
+    if (-not (Wait-Until "frontend http://localhost:$webPort" 120 { Test-Port $webPort })) { return 1 }
+
+    Write-Host ''
+    Write-Ok "web:      http://localhost:$webPort"
+    Write-Ok "backend:  http://localhost:$backendPort"
+    Write-Host 'stop with: start.bat stop   (closes the two windows and stops the dependency containers, data is kept)' -ForegroundColor DarkGray
+    if (-not $NoBrowser) { Start-Process "http://localhost:$webPort" }
+    return 0
+}
+
+Write-Host ''
+Write-Host '==============================================' -ForegroundColor Cyan
+Write-Host "  feedsystem_video_go launcher  (mode: $Mode)" -ForegroundColor Cyan
+Write-Host '==============================================' -ForegroundColor Cyan
+Write-Host ''
+
+# Functions emit their exit code as an int; anything an external command printed is written to the host and ignored here.
+$results = switch ($Mode) {
+    'check'  { Invoke-Check }
+    'stop'   { Stop-DevStack }
+    'docker' { Invoke-DockerMode }
+    default  { Invoke-DevMode }
+}
+$exit = 0
+foreach ($item in @($results)) { if ($item -is [int]) { $exit = $item } }
+exit $exit
