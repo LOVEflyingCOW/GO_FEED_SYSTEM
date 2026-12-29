@@ -19,10 +19,6 @@ type VideoRepo interface {
 	DeleteVideo(ctx context.Context, id uint) error
 	UpdateVideo(ctx context.Context, id uint, updates map[string]interface{}) error
 	IncreaseViewCount(ctx context.Context, videoID uint) error
-	IncreaseLikeCount(ctx context.Context, videoID uint) error
-	DecreaseLikeCount(ctx context.Context, videoID uint) error
-	IncreaseCommentCount(ctx context.Context, videoID uint) error
-	DecreaseCommentCount(ctx context.Context, videoID uint) error
 	FindLatest(ctx context.Context, limit, offset int) ([]*Video, error)
 	FindLatestBefore(ctx context.Context, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*Video, error)
 	FindByAccountIDs(ctx context.Context, accountIDs []uint, limit, offset int) ([]*Video, error)
@@ -107,22 +103,6 @@ func (vr *VideoRepository) UpdateVideo(ctx context.Context, id uint, updates map
 
 func (vr *VideoRepository) IncreaseViewCount(ctx context.Context, videoID uint) error {
 	return vr.db.WithContext(ctx).Model(&Video{}).Where("id = ?", videoID).UpdateColumn("view_count", gorm.Expr("view_count + ?", 1)).Error
-}
-
-func (vr *VideoRepository) IncreaseLikeCount(ctx context.Context, videoID uint) error {
-	return vr.db.WithContext(ctx).Model(&Video{}).Where("id = ?", videoID).UpdateColumn("like_count", gorm.Expr("like_count + ?", 1)).Error
-}
-
-func (vr *VideoRepository) DecreaseLikeCount(ctx context.Context, videoID uint) error {
-	return vr.db.WithContext(ctx).Model(&Video{}).Where("id = ?", videoID).UpdateColumn("like_count", gorm.Expr("like_count - ?", 1)).Error
-}
-
-func (vr *VideoRepository) IncreaseCommentCount(ctx context.Context, videoID uint) error {
-	return vr.db.WithContext(ctx).Model(&Video{}).Where("id = ?", videoID).UpdateColumn("comment_count", gorm.Expr("comment_count + ?", 1)).Error
-}
-
-func (vr *VideoRepository) DecreaseCommentCount(ctx context.Context, videoID uint) error {
-	return vr.db.WithContext(ctx).Model(&Video{}).Where("id = ?", videoID).UpdateColumn("comment_count", gorm.Expr("comment_count - ?", 1)).Error
 }
 
 // FindLatest 按发布时间倒序取公开视频。offset 是已经翻过的条数，供“最新”流翻页使用；

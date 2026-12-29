@@ -118,7 +118,7 @@ func TestValidationCarriesReason(t *testing.T) {
 // 包装链：errors.Is、错误码、状态码、文案都能穿过包装拿到最里层的业务错误。
 func TestWrapKeepsBusinessError(t *testing.T) {
 	cause := errors.New("open uploads/x.mp4: permission denied")
-	wrapped := fmt.Errorf("failed to save video: %w", Wrap(ErrInvalidFileType, cause))
+	wrapped := fmt.Errorf("failed to save video: %w", fmt.Errorf("%w: %w", ErrInvalidFileType, cause))
 
 	if !errors.Is(wrapped, ErrInvalidFileType) {
 		t.Fatal("errors.Is(wrapped, ErrInvalidFileType) = false")

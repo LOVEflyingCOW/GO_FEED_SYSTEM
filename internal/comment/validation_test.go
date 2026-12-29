@@ -22,7 +22,7 @@ func TestCreateComment_Validation(t *testing.T) {
 	// 另一个视频下的评论，用来验证不能跨视频回复
 	assert.NoError(t, videoRepo.CreateVideo(ctx, &video.Video{ID: 101, Title: "another video"}))
 	otherRoot := &Comment{AccountID: acc.ID, VideoID: 101, Content: "on another video"}
-	assert.NoError(t, commentRepo.CreateComment(ctx, otherRoot))
+	assert.NoError(t, commentRepo.CreateCommentAndCount(ctx, otherRoot))
 	root, err := svc.CreateComment(ctx, acc.ID, 100, "root", 0)
 	assert.NoError(t, err)
 
@@ -65,7 +65,7 @@ func TestDeleteComment_WrongUserIsForbidden(t *testing.T) {
 	other, _ := accountRepo.FindByUsername(ctx, "user2")
 
 	c := &Comment{AccountID: owner.ID, VideoID: 100, Content: "mine"}
-	assert.NoError(t, commentRepo.CreateComment(ctx, c))
+	assert.NoError(t, commentRepo.CreateCommentAndCount(ctx, c))
 
 	err := svc.DeleteComment(ctx, c.ID, other.ID)
 	assert.ErrorIs(t, err, apierror.ErrAccessDenied)

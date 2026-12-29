@@ -200,10 +200,6 @@ func (ms *MessageService) GetConversations(ctx context.Context, accountID uint) 
 	return conversations, nil
 }
 
-func (ms *MessageService) CountUnread(ctx context.Context, accountID uint) (int64, error) {
-	return ms.messageRepository.CountUnread(ctx, accountID)
-}
-
 func (ms *MessageService) GetVideoMessages(ctx context.Context, accountID uint, page, limit int) ([]VideoMessageResponse, int64, int64, error) {
 	if page < 1 {
 		page = 1

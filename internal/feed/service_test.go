@@ -2,6 +2,7 @@ package feed
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -65,18 +66,6 @@ func (m *mockVideoRepo) UpdateVideo(ctx context.Context, id uint, updates map[st
 func (m *mockVideoRepo) IncreaseViewCount(ctx context.Context, videoID uint) error {
 	return nil
 }
-func (m *mockVideoRepo) IncreaseLikeCount(ctx context.Context, videoID uint) error {
-	return nil
-}
-func (m *mockVideoRepo) DecreaseLikeCount(ctx context.Context, videoID uint) error {
-	return nil
-}
-func (m *mockVideoRepo) IncreaseCommentCount(ctx context.Context, videoID uint) error {
-	return nil
-}
-func (m *mockVideoRepo) DecreaseCommentCount(ctx context.Context, videoID uint) error {
-	return nil
-}
 
 func (m *mockVideoRepo) FindLatest(ctx context.Context, limit, offset int) ([]*video.Video, error) {
 	m.mu.RLock()
@@ -104,6 +93,19 @@ func (m *mockVideoRepo) FindByAccountIDs(ctx context.Context, accountIDs []uint,
 		}
 	}
 	return list, nil
+}
+
+// containsTag 是测试 mock 用的标签匹配：标签以逗号分隔，判断其中是否有 tag。
+func containsTag(tags, tag string) bool {
+	if tag == "" {
+		return false
+	}
+	for _, part := range strings.Split(tags, ",") {
+		if strings.TrimSpace(part) == tag {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *mockVideoRepo) FindByTag(ctx context.Context, tag string, limit, offset int) ([]*video.Video, error) {
@@ -243,7 +245,7 @@ func likeKey(a, v uint) string {
 	return string(rune(a)) + "-" + string(rune(v))
 }
 
-func (m *mockLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, error) {
+func (m *mockLikeRepo) CreateLikeAndCount(ctx context.Context, l *like.Like) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// 与真实仓库一致：唯一索引冲突时不插入，返回 false
@@ -253,7 +255,9 @@ func (m *mockLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, erro
 	m.likes[likeKey(l.AccountID, l.VideoID)] = true
 	return true, nil
 }
-func (m *mockLikeRepo) DeleteLike(ctx context.Context, accountID, videoID uint) error { return nil }
+func (m *mockLikeRepo) DeleteLikeAndCount(ctx context.Context, accountID, videoID uint) (bool, error) {
+	return false, nil
+}
 func (m *mockLikeRepo) FindLike(ctx context.Context, accountID, videoID uint) (*like.Like, error) {
 	return nil, nil
 }
@@ -440,14 +444,6 @@ func TestGetFeed_InvalidLimit(t *testing.T) {
 	resp, err := svc.GetFeed(context.Background(), FeedRequest{Type: "latest", Limit: 0})
 	assert.NoError(t, err)
 	assert.NotNil(t, resp)
-}
-
-func TestContainsTag(t *testing.T) {
-	assert.True(t, containsTag("fun,tech", "fun"))
-	assert.True(t, containsTag("fun,tech", "tech"))
-	assert.False(t, containsTag("fun,tech", "other"))
-	assert.False(t, containsTag("", "fun"))
-	assert.False(t, containsTag("fun", ""))
 }
 
 func TestCalculateHotScore(t *testing.T) {

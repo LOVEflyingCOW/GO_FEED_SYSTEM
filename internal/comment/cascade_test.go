@@ -21,7 +21,7 @@ func TestCommentRepository_DeleteCommentCascades(t *testing.T) {
 
 	mk := func(content string, replyTo uint) *comment.Comment {
 		c := &comment.Comment{AccountID: acc.ID, VideoID: v.ID, Content: content, ReplyTo: replyTo}
-		if err := db.Comment.CreateComment(ctx, c); err != nil {
+		if err := db.Comment.CreateCommentAndCount(ctx, c); err != nil {
 			t.Fatalf("CreateComment() err = %v", err)
 		}
 		return c

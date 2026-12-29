@@ -6,7 +6,6 @@ package apierror
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -118,9 +117,6 @@ func Validation(reason string) error {
 }
 
 // Wrap 用业务错误包装底层原因，保留 %w 链：errors.Is 和 CodeOf 都能穿过包装找到业务错误。
-func Wrap(biz error, cause error) error {
-	return fmt.Errorf("%w: %w", biz, cause)
-}
 
 // 通用错误定义
 var (

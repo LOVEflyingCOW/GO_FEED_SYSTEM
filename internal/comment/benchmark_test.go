@@ -75,7 +75,7 @@ func TestMeasureCommentMetrics(t *testing.T) {
 	listSvc, commentRepo, _ := newCommentBenchService()
 	base := time.Now()
 	for i := 0; i < 100; i++ {
-		_ = commentRepo.CreateComment(ctx, &Comment{AccountID: 200, VideoID: 100, Content: "c", CreatedAt: base.Add(time.Duration(i) * time.Second)})
+		_ = commentRepo.CreateCommentAndCount(ctx, &Comment{AccountID: 200, VideoID: 100, Content: "c", CreatedAt: base.Add(time.Duration(i) * time.Second)})
 	}
 	runCommentLatencyHarness(t, "ListComments(评论列表/100条)", 20, func() {
 		_, _ = listSvc.ListComments(ctx, 100, 1, 20)
@@ -96,7 +96,7 @@ func BenchmarkListComments(b *testing.B) {
 	svc, commentRepo, _ := newCommentBenchService()
 	base := time.Now()
 	for i := 0; i < 100; i++ {
-		_ = commentRepo.CreateComment(ctx, &Comment{AccountID: 200, VideoID: 100, Content: "c", CreatedAt: base.Add(time.Duration(i) * time.Second)})
+		_ = commentRepo.CreateCommentAndCount(ctx, &Comment{AccountID: 200, VideoID: 100, Content: "c", CreatedAt: base.Add(time.Duration(i) * time.Second)})
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

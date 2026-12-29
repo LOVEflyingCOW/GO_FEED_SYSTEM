@@ -1119,18 +1119,6 @@ func diversifyByAuthor(block []FeedItem, maxConsecutive int) []FeedItem {
 	return result
 }
 
-func containsTag(tags, tag string) bool {
-	if tags == "" || tag == "" {
-		return false
-	}
-	for _, t := range strings.Split(tags, ",") {
-		if t == tag {
-			return true
-		}
-	}
-	return false
-}
-
 func encodeFeedItems(items []FeedItem) (string, error) {
 	data, err := json.Marshal(items)
 	return string(data), err

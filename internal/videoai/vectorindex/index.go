@@ -146,9 +146,6 @@ func dot(a, b []float32) float64 {
 // Fuse 用 RRF（Reciprocal Rank Fusion）融合两路召回结果。
 // score = Σ 1/(k+rank)，rank 从 1 开始；k 越小越偏向头部结果，k<=0 时取常用值 60。
 // 同一个视频在两路都出现时会累加分数；输出按融合分降序，同分时按 ID 升序保证稳定。
-func Fuse(keywordIDs, vectorIDs []uint, k int) []uint {
-	return FuseWeighted(keywordIDs, vectorIDs, k, 1, 1)
-}
 
 // FuseWeighted 是 Fuse 的加权版本：两路分数分别乘以权重后再相加。
 // 权重 <=0 时按 0 处理；两路权重都为 0 时退化为等权，避免全部结果为 0 分。

@@ -211,6 +211,8 @@ func main() {
 
 	//初始化视频服务（传入时间线服务）
 	videoService := video.NewVideoService(videoRepo, accountRepo, uploadService, cfg.Storage.BaseURL, feedService)
+	// 播放计数按观众去重，多实例之间共用 Redis 里的记录
+	videoService.SetViewDeduper(video.NewRedisViewDeduper(redisClient))
 	videoHandler := video.NewVideoHandler(videoService)
 	log.Printf("Video module initialized")
 

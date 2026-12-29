@@ -156,14 +156,6 @@ func (r *benchmarkVideoRepo) UpdateVideo(ctx context.Context, id uint, updates m
 	return nil
 }
 func (r *benchmarkVideoRepo) IncreaseViewCount(ctx context.Context, videoID uint) error { return nil }
-func (r *benchmarkVideoRepo) IncreaseLikeCount(ctx context.Context, videoID uint) error { return nil }
-func (r *benchmarkVideoRepo) DecreaseLikeCount(ctx context.Context, videoID uint) error { return nil }
-func (r *benchmarkVideoRepo) IncreaseCommentCount(ctx context.Context, videoID uint) error {
-	return nil
-}
-func (r *benchmarkVideoRepo) DecreaseCommentCount(ctx context.Context, videoID uint) error {
-	return nil
-}
 
 type benchmarkAccountRepo struct {
 	mu       sync.RWMutex
@@ -236,11 +228,11 @@ type benchmarkLikeRepo struct{}
 
 func newBenchmarkLikeRepo() *benchmarkLikeRepo { return &benchmarkLikeRepo{} }
 
-func (r *benchmarkLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, error) {
+func (r *benchmarkLikeRepo) CreateLikeAndCount(ctx context.Context, l *like.Like) (bool, error) {
 	return true, nil
 }
-func (r *benchmarkLikeRepo) DeleteLike(ctx context.Context, accountID, videoID uint) error {
-	return nil
+func (r *benchmarkLikeRepo) DeleteLikeAndCount(ctx context.Context, accountID, videoID uint) (bool, error) {
+	return true, nil
 }
 func (r *benchmarkLikeRepo) FindLike(ctx context.Context, accountID, videoID uint) (*like.Like, error) {
 	return nil, fmt.Errorf("not found")
@@ -343,18 +335,6 @@ func buildFeedItemsNaive(ctx context.Context, svc *feed.FeedService, videos []*v
 		})
 	}
 	return items, nil
-}
-
-func runBench(name string, n int, fn func() error) float64 {
-	var total time.Duration
-	for i := 0; i < n; i++ {
-		start := time.Now()
-		_ = fn()
-		total += time.Since(start)
-	}
-	avg := total / time.Duration(n)
-	fmt.Printf("  %-40s  %d iterations, avg=%s/op\n", name, n, avg)
-	return float64(avg.Microseconds()) // 返回微秒单位
 }
 
 func main() {

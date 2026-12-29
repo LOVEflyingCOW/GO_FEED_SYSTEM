@@ -2,9 +2,11 @@ package redis
 
 import (
 	"context"
-	"feedsystem_video_go/internal/config"
+	"errors"
 	"fmt"
 	"time"
+
+	"feedsystem_video_go/internal/config"
 
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -106,7 +108,7 @@ func (c *Client) ZRange(ctx context.Context, key string, start, stop int64) ([]s
 
 // ZRevRange 获取有序集合元素（按分数降序）
 func (c *Client) ZRevRange(ctx context.Context, key string, start, stop int64) ([]string, error) {
-	return c.client.ZRevRange(ctx, key, start, stop).Result()
+	return c.client.ZRangeArgs(ctx, goredis.ZRangeArgs{Key: key, Start: start, Stop: stop, Rev: true}).Result()
 }
 
 // ZRevRangeWithScores 获取有序集合元素及其分数（按分数降序）
@@ -159,7 +161,11 @@ func (c *Client) Expire(ctx context.Context, key string, ttl time.Duration) erro
 
 // TryLock 通过 SetNX 尝试获取分布式锁，成功设置返回 true
 func (c *Client) TryLock(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
-	return c.client.SetNX(ctx, key, value, ttl).Result()
+	err := c.client.SetArgs(ctx, key, value, goredis.SetArgs{Mode: "NX", TTL: ttl}).Err()
+	if errors.Is(err, goredis.Nil) {
+		return false, nil // 键已存在，没有抢到锁
+	}
+	return err == nil, err
 }
 
 // Lock 尝试获取分布式锁，失败时按固定间隔重试 retries 次

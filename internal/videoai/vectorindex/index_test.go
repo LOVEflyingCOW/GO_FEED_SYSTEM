@@ -74,7 +74,7 @@ func TestLocalIndex_DeleteAndEmptyVector(t *testing.T) {
 
 func TestFuse_PrefersResultsFromBothSources(t *testing.T) {
 	// 1 只出现在关键词结果，2 只出现在向量结果，3 两路都出现
-	fused := Fuse([]uint{1, 3}, []uint{3, 2}, 60)
+	fused := FuseWeighted([]uint{1, 3}, []uint{3, 2}, 60, 0.5, 0.5)
 	if len(fused) != 3 {
 		t.Fatalf("expected 3 ids, got %v", fused)
 	}
@@ -84,7 +84,7 @@ func TestFuse_PrefersResultsFromBothSources(t *testing.T) {
 }
 
 func TestFuse_DeduplicatesAndHandlesSingleRoute(t *testing.T) {
-	fused := Fuse(nil, []uint{7, 7, 8}, 60)
+	fused := FuseWeighted(nil, []uint{7, 7, 8}, 60, 0.5, 0.5)
 	if len(fused) != 2 {
 		t.Fatalf("duplicates must be removed: %v", fused)
 	}
@@ -92,7 +92,7 @@ func TestFuse_DeduplicatesAndHandlesSingleRoute(t *testing.T) {
 		t.Fatalf("unexpected order: %v", fused)
 	}
 
-	if got := Fuse(nil, nil, 60); len(got) != 0 {
+	if got := FuseWeighted(nil, nil, 60, 0.5, 0.5); len(got) != 0 {
 		t.Fatalf("empty inputs should return empty result: %v", got)
 	}
 }

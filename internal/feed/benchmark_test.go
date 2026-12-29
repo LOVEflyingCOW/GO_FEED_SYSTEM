@@ -169,15 +169,6 @@ func (r *benchmarkVideoRepo) UpdateVideo(ctx context.Context, id uint, updates m
 	return nil
 }
 func (r *benchmarkVideoRepo) IncreaseViewCount(ctx context.Context, videoID uint) error { return nil }
-func (r *benchmarkVideoRepo) IncreaseLikeCount(ctx context.Context, videoID uint) error { return nil }
-func (r *benchmarkVideoRepo) DecreaseLikeCount(ctx context.Context, videoID uint) error { return nil }
-func (r *benchmarkVideoRepo) IncreaseCommentCount(ctx context.Context, videoID uint) error {
-	return nil
-}
-func (r *benchmarkVideoRepo) DecreaseCommentCount(ctx context.Context, videoID uint) error {
-	return nil
-}
-
 type benchmarkAccountRepo struct {
 	mu       sync.RWMutex
 	accounts map[uint]*account.Account
@@ -252,11 +243,11 @@ type benchmarkLikeRepo struct{}
 
 func newBenchmarkLikeRepo() *benchmarkLikeRepo { return &benchmarkLikeRepo{} }
 
-func (r *benchmarkLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, error) {
+func (r *benchmarkLikeRepo) CreateLikeAndCount(ctx context.Context, l *like.Like) (bool, error) {
 	return true, nil
 }
-func (r *benchmarkLikeRepo) DeleteLike(ctx context.Context, accountID, videoID uint) error {
-	return nil
+func (r *benchmarkLikeRepo) DeleteLikeAndCount(ctx context.Context, accountID, videoID uint) (bool, error) {
+	return true, nil
 }
 func (r *benchmarkLikeRepo) FindLike(ctx context.Context, accountID, videoID uint) (*like.Like, error) {
 	return nil, fmt.Errorf("not found")

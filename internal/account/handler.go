@@ -110,19 +110,6 @@ func (h *AccountHandler) FindByID(c *gin.Context) {
 }
 
 // FindByUsername 根据用户名查询用户
-func (h *AccountHandler) FindByUsername(c *gin.Context) {
-	username := c.Param("username")
-	if username == "" {
-		apierror.AbortWithError(c, apierror.ErrValidation)
-		return
-	}
-	acc, err := h.accountService.FindByUsername(c.Request.Context(), username)
-	if err != nil {
-		apierror.AbortWithError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, FindByUsernameResponse{ID: acc.ID, Username: acc.Username})
-}
 
 // Login 登录
 func (h *AccountHandler) Login(c *gin.Context) {

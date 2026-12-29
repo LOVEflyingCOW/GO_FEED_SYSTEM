@@ -455,7 +455,7 @@ func seedVideoRows(gormDB *gormDB) {
 func seedCommentRows(repo comment.CommentRepo, ctx context.Context) {
 	base := time.Now()
 	for i := 0; i < 100; i++ {
-		_ = repo.CreateComment(ctx, &comment.Comment{
+		_ = repo.CreateCommentAndCount(ctx, &comment.Comment{
 			AccountID: 1,
 			VideoID:   benchVideoID,
 			Content:   fmt.Sprintf("livebench seed comment %d", i),

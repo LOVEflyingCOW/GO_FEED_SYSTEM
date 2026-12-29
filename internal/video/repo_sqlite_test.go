@@ -82,9 +82,9 @@ func TestVideoRepository_DeleteVideoRemovesRelatedRows(t *testing.T) {
 	keeper := db.CreateVideo(author.ID, "keeper")
 
 	for _, v := range []*video.Video{victim, keeper} {
-		_, err := db.Like.CreateLike(ctx, &like.Like{AccountID: fan.ID, VideoID: v.ID})
+		_, err := db.Like.CreateLikeAndCount(ctx, &like.Like{AccountID: fan.ID, VideoID: v.ID})
 		assert.NoError(t, err)
-		assert.NoError(t, db.Comment.CreateComment(ctx, &comment.Comment{AccountID: fan.ID, VideoID: v.ID, Content: "nice"}))
+		assert.NoError(t, db.Comment.CreateCommentAndCount(ctx, &comment.Comment{AccountID: fan.ID, VideoID: v.ID, Content: "nice"}))
 	}
 	assert.NoError(t, db.DB.Create(&message.Message{
 		SenderID: author.ID, ReceiverID: fan.ID, Type: message.MessageTypeVideoMention, Content: "@fan look", VideoID: victim.ID,

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,7 +135,9 @@ func TestGetFeed_LatestInvalidatedOnNewVideo(t *testing.T) {
 }
 
 // memoryCache 是 CacheClient 的内存实现，用来验证多个实例之间通过版本号同步失效。
+// 服务的缓存写入在后台协程里进行，所以这里要加锁。
 type memoryCache struct {
+	mu     sync.Mutex
 	values map[string]string
 }
 
@@ -143,6 +146,8 @@ func (m *memoryCache) Key(format string, args ...interface{}) string {
 }
 
 func (m *memoryCache) Get(_ context.Context, key string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	v, ok := m.values[key]
 	if !ok {
 		return "", errors.New("cache: nil")
@@ -151,6 +156,8 @@ func (m *memoryCache) Get(_ context.Context, key string) (string, error) {
 }
 
 func (m *memoryCache) Set(_ context.Context, key string, value interface{}, _ time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	switch v := value.(type) {
 	case string:
 		m.values[key] = v

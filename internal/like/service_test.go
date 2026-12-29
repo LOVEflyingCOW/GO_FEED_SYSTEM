@@ -3,7 +3,6 @@ package like
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -29,11 +28,7 @@ func (m *mockLikeRepo) key(accountID, videoID uint) string {
 	return fmt.Sprintf("%d-%d", accountID, videoID)
 }
 
-func strconvKey(a, v uint) string {
-	return strconv.FormatUint(uint64(a), 10) + "-" + strconv.FormatUint(uint64(v), 10)
-}
-
-func (m *mockLikeRepo) CreateLike(ctx context.Context, like *Like) (bool, error) {
+func (m *mockLikeRepo) CreateLikeAndCount(ctx context.Context, like *Like) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// 与真实仓库一致：唯一索引冲突时不插入，返回 false
@@ -44,14 +39,14 @@ func (m *mockLikeRepo) CreateLike(ctx context.Context, like *Like) (bool, error)
 	return true, nil
 }
 
-func (m *mockLikeRepo) DeleteLike(ctx context.Context, accountID, videoID uint) error {
+func (m *mockLikeRepo) DeleteLikeAndCount(ctx context.Context, accountID, videoID uint) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.likes[m.key(accountID, videoID)]; !ok {
-		return gorm.ErrRecordNotFound
+		return false, nil
 	}
 	delete(m.likes, m.key(accountID, videoID))
-	return nil
+	return true, nil
 }
 
 func (m *mockLikeRepo) FindLike(ctx context.Context, accountID, videoID uint) (*Like, error) {
@@ -163,34 +158,6 @@ func (m *mockVideoRepo) UpdateVideo(ctx context.Context, id uint, updates map[st
 }
 
 func (m *mockVideoRepo) IncreaseViewCount(ctx context.Context, videoID uint) error {
-	return nil
-}
-
-func (m *mockVideoRepo) IncreaseLikeCount(ctx context.Context, videoID uint) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if v, ok := m.videos[videoID]; ok {
-		v.LikeCount++
-	}
-	return nil
-}
-
-func (m *mockVideoRepo) DecreaseLikeCount(ctx context.Context, videoID uint) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if v, ok := m.videos[videoID]; ok {
-		if v.LikeCount > 0 {
-			v.LikeCount--
-		}
-	}
-	return nil
-}
-
-func (m *mockVideoRepo) IncreaseCommentCount(ctx context.Context, videoID uint) error {
-	return nil
-}
-
-func (m *mockVideoRepo) DecreaseCommentCount(ctx context.Context, videoID uint) error {
 	return nil
 }
 

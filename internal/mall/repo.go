@@ -25,9 +25,6 @@ func NewRepository(db *gorm.DB) *Repository {
 }
 
 // DB 暴露底层连接（仅用于批量/调试，业务逻辑应走封装方法）
-func (r *Repository) DB() *gorm.DB {
-	return r.db
-}
 
 // isDuplicateKeyError 判断是否为唯一约束冲突（幂等键 / 订单号重复）
 func isDuplicateKeyError(err error) bool {
@@ -156,14 +153,6 @@ func (r *Repository) FindOrderByIdempotencyKey(ctx context.Context, buyerID uint
 	if err := r.db.WithContext(ctx).
 		Where("buyer_id = ? AND idempotency_key = ?", buyerID, key).
 		First(&o).Error; err != nil {
-		return nil, err
-	}
-	return &o, nil
-}
-
-func (r *Repository) FindOrderByOrderNo(ctx context.Context, orderNo string) (*Order, error) {
-	var o Order
-	if err := r.db.WithContext(ctx).Where("order_no = ?", orderNo).First(&o).Error; err != nil {
 		return nil, err
 	}
 	return &o, nil

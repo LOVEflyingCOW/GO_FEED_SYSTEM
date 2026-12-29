@@ -115,9 +115,9 @@ func (ls *LikeService) LikeVideo(ctx context.Context, accountID, videoID uint) (
 		VideoID:   videoID,
 	}
 
-	// 插入点赞记录。并发下同一用户的多个请求只有一个能插入成功，
+	// 插入点赞记录并累加计数（同一个事务）。并发下同一用户的多个请求只有一个能插入成功，
 	// 计数只在真正插入时才加一，避免“先查后插”窗口里的重复请求把点赞数刷高。
-	inserted, err := ls.likeRepository.CreateLike(ctx, like)
+	inserted, err := ls.likeRepository.CreateLikeAndCount(ctx, like)
 	if err != nil {
 		return nil, err
 	}
@@ -128,11 +128,6 @@ func (ls *LikeService) LikeVideo(ctx context.Context, accountID, videoID uint) (
 			LikeCount: likeCount,
 			IsLiked:   true,
 		}, nil
-	}
-
-	// 视频数据库点赞数 +1
-	if err := ls.videoRepository.IncreaseLikeCount(ctx, videoID); err != nil {
-		logger.Warn("LikeService", "failed to increase like count: %v", err)
 	}
 
 	// Redis 缓存点赞数 +1（写前回填，避免缓存过期后从 0 起计数）
@@ -164,15 +159,13 @@ func (ls *LikeService) UnlikeVideo(ctx context.Context, accountID, videoID uint)
 		defer unlock()
 	}
 
-	if err := ls.likeRepository.DeleteLike(ctx, accountID, videoID); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, apierror.ErrLikeNotFound
-		}
+	// 删除点赞记录并递减计数（同一个事务）
+	deleted, err := ls.likeRepository.DeleteLikeAndCount(ctx, accountID, videoID)
+	if err != nil {
 		return nil, err
 	}
-
-	if err := ls.videoRepository.DecreaseLikeCount(ctx, videoID); err != nil {
-		logger.Warn("LikeService", "failed to decrease like count: %v", err)
+	if !deleted {
+		return nil, apierror.ErrLikeNotFound
 	}
 
 	// Redis 缓存点赞数 -1（写前回填，避免缓存过期后从 0 起计数）

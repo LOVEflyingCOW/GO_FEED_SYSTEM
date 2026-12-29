@@ -118,14 +118,6 @@ func (mr *MessageRepository) MarkAsRead(ctx context.Context, receiverID, senderI
 		Update("is_read", true).Error
 }
 
-func (mr *MessageRepository) CountUnread(ctx context.Context, receiverID uint) (int64, error) {
-	var count int64
-	err := mr.db.WithContext(ctx).Model(&Message{}).
-		Where("to_id = ? AND is_read = false", receiverID).
-		Count(&count).Error
-	return count, err
-}
-
 func (mr *MessageRepository) GetVideoMessages(ctx context.Context, receiverID uint, page, limit int) ([]*Message, int64, error) {
 	var messages []*Message
 	var total int64

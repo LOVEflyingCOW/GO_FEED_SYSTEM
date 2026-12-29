@@ -43,10 +43,6 @@ type FindByUsernameRequest struct {
 }
 
 // FindByUsernameResponse 根据用户名查询返回的信息
-type FindByUsernameResponse struct {
-	ID       uint   `json:"id"`       // 用户ID
-	Username string `json:"username"` // 用户名
-}
 
 // ChangePasswordRequest 修改密码请求
 type ChangePasswordRequest struct {
@@ -57,7 +53,7 @@ type ChangePasswordRequest struct {
 // LoginRequest 登录请求。密码不设长度上限校验：登录失败一律返回同一个结果，不透露格式规则
 type LoginRequest struct {
 	Username string `json:"username" binding:"required,max=64"` // 用户名
-	Password string `json:"password" binding:"required"`         // 密码
+	Password string `json:"password" binding:"required"`        // 密码
 }
 
 // LoginResponse 登录成功返回
@@ -71,9 +67,9 @@ type LoginResponse struct {
 
 // UpdateProfileRequest 更新个人资料请求
 type UpdateProfileRequest struct {
-	Username  string `json:"username,omitempty" binding:"omitempty,max=64"`  // 用户名（可选）
+	Username  string `json:"username,omitempty" binding:"omitempty,max=64"` // 用户名（可选）
 	AvatarURL string `json:"avatar_url"`                                    // 头像地址
-	Bio       string `json:"bio,omitempty" binding:"omitempty,max=255"`      // 个人简介（可选）
+	Bio       string `json:"bio,omitempty" binding:"omitempty,max=255"`     // 个人简介（可选）
 }
 
 // RefreshRequest 刷新Token请求

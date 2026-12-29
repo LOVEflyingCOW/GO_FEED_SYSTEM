@@ -28,7 +28,7 @@ func newMockCommentRepo() *mockCommentRepo {
 	}
 }
 
-func (m *mockCommentRepo) CreateComment(ctx context.Context, comment *Comment) error {
+func (m *mockCommentRepo) CreateCommentAndCount(ctx context.Context, comment *Comment) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if comment.ID == 0 {
@@ -460,7 +460,7 @@ func TestCreateComment_WithReplyTo(t *testing.T) {
 
 	// 创建评论1
 	c1 := &Comment{AccountID: acc1.ID, VideoID: 100, Content: "first comment", CreatedAt: time.Now()}
-	commentRepo.CreateComment(context.Background(), c1)
+	commentRepo.CreateCommentAndCount(context.Background(), c1)
 
 	// 回复评论1
 	resp, err := svc.CreateComment(context.Background(), acc2.ID, 100, "reply to user1", c1.ID)
@@ -494,7 +494,7 @@ func TestDeleteComment_Success(t *testing.T) {
 	assert.NoError(t, err)
 
 	c := &Comment{AccountID: acc.ID, VideoID: 100, Content: "test"}
-	err = commentRepo.CreateComment(context.Background(), c)
+	err = commentRepo.CreateCommentAndCount(context.Background(), c)
 	assert.NoError(t, err)
 
 	err = svc.DeleteComment(context.Background(), c.ID, acc.ID)
@@ -521,7 +521,7 @@ func TestDeleteComment_WrongUser(t *testing.T) {
 	assert.NoError(t, err)
 
 	c := &Comment{AccountID: acc1.ID, VideoID: 100, Content: "test"}
-	err = commentRepo.CreateComment(context.Background(), c)
+	err = commentRepo.CreateCommentAndCount(context.Background(), c)
 	assert.NoError(t, err)
 
 	err = svc.DeleteComment(context.Background(), c.ID, acc2.ID)
@@ -537,8 +537,8 @@ func TestListComments_Success(t *testing.T) {
 	assert.NoError(t, err)
 
 	// 添加多条评论
-	commentRepo.CreateComment(context.Background(), &Comment{AccountID: acc1.ID, VideoID: 100, Content: "comment1", CreatedAt: time.Now().Add(-2 * time.Minute)})
-	commentRepo.CreateComment(context.Background(), &Comment{AccountID: acc2.ID, VideoID: 100, Content: "comment2", CreatedAt: time.Now().Add(-1 * time.Minute)})
+	commentRepo.CreateCommentAndCount(context.Background(), &Comment{AccountID: acc1.ID, VideoID: 100, Content: "comment1", CreatedAt: time.Now().Add(-2 * time.Minute)})
+	commentRepo.CreateCommentAndCount(context.Background(), &Comment{AccountID: acc2.ID, VideoID: 100, Content: "comment2", CreatedAt: time.Now().Add(-1 * time.Minute)})
 
 	resp, err := svc.ListComments(context.Background(), 100, 1, 10)
 	assert.NoError(t, err)
@@ -563,22 +563,13 @@ func TestListComments_Pagination(t *testing.T) {
 	assert.NoError(t, err)
 
 	for i := 0; i < 5; i++ {
-		commentRepo.CreateComment(context.Background(), &Comment{AccountID: acc1.ID, VideoID: 100, Content: "comment", CreatedAt: time.Now().Add(time.Duration(i) * time.Minute)})
+		commentRepo.CreateCommentAndCount(context.Background(), &Comment{AccountID: acc1.ID, VideoID: 100, Content: "comment", CreatedAt: time.Now().Add(time.Duration(i) * time.Minute)})
 	}
 
 	resp, err := svc.ListComments(context.Background(), 100, 1, 2)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(5), resp.Total)
 	assert.Len(t, resp.Comments, 2)
-}
-
-func TestExtractMentions(t *testing.T) {
-	result := extractMentions("@张三 @李四 这个视频好看")
-	assert.Contains(t, result, "张三")
-	assert.Contains(t, result, "李四")
-
-	result = extractMentions("plain text")
-	assert.Equal(t, "", result)
 }
 
 // 键集翻页方法在评论模块的测试里用不到，给出空实现以满足接口。

@@ -3,7 +3,6 @@ package comment
 import (
 	"context"
 	"errors"
-	"log"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -220,13 +219,9 @@ func (cs *CommentService) CreateComment(ctx context.Context, accountID, videoID 
 		Mentioned: mentioned,
 	}
 
-	if err := cs.commentRepository.CreateComment(ctx, comment); err != nil {
+	// 评论记录和视频评论数在同一个事务里写入
+	if err := cs.commentRepository.CreateCommentAndCount(ctx, comment); err != nil {
 		return nil, err
-	}
-
-	// 更新视频评论数
-	if err := cs.videoRepository.IncreaseCommentCount(ctx, videoID); err != nil {
-		log.Printf("[WARN] [CommentService] failed to increase comment count: %v", err)
 	}
 
 	// 为被 @用户生成视频消息并推送实时提醒
@@ -270,17 +265,9 @@ func (cs *CommentService) DeleteComment(ctx context.Context, commentID, accountI
 		return apierror.ErrAccessDenied
 	}
 
-	// 连同回复一起删除，并按实际删除的条数递减评论数
-	deleted, err := cs.commentRepository.DeleteComment(ctx, commentID)
-	if err != nil {
+	// 连同回复一起删除，并按实际删除的条数递减评论数（仓库里同一个事务）
+	if _, err := cs.commentRepository.DeleteComment(ctx, commentID); err != nil {
 		return err
-	}
-	if deleted > 0 {
-		if err := cs.videoRepository.UpdateVideo(ctx, comment.VideoID, map[string]interface{}{
-			"comment_count": gorm.Expr("comment_count - ?", deleted),
-		}); err != nil {
-			logger.Warn("CommentService", "failed to decrease comment count by %d: %v", deleted, err)
-		}
 	}
 
 	// 发布评论删除消息
@@ -428,9 +415,6 @@ func (cs *CommentService) ListComments(ctx context.Context, videoID uint, page, 
 
 // extractMentions 提取评论中的 @提及用户
 // "@张三 @李四 这个视频太好看了！"提出"张三,李四"
-func extractMentions(content string) string {
-	return strings.Join(extractMentionUsernames(content), ",")
-}
 
 // extractMentionUsernames 提取评论中 @提及的用户名列表（去重、保序）
 func extractMentionUsernames(content string) []string {
