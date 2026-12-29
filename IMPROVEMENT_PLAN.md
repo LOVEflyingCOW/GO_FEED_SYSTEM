@@ -58,7 +58,7 @@
 |---|---|---|---|---|---|
 | 1 | 提交推送、轮换密钥、仓库瘦身 | EN1、EN2、SF1 | 半天到 1 天 | 代码部分完成并已推送；历史未清理，密钥未轮换（需要你决定） | — |
 | 2 | 修已确认的故障和漏洞 | FN1–FN9、SF2–SF5、SF7、SF8、FE1–FE3 | 3–5 天 | 完成（另完成 SF9、FN16、CD5） | 约 63（估算，见进展记录） |
-| 3 | 数据层与代码地基 | FN10–FN16、CD1–CD7、EN5、EN6 | 1–2 周 | 完成（{{CD6_STATUS}}） | — |
+| 3 | 数据层与代码地基 | FN10–FN16、CD1–CD7、EN5、EN6 | 1–2 周 | 完成（完成；-race 未在本机完整跑完） | — |
 | 4 | 测试与 CI | TS1–TS7、CD12、EN3、EN4、EN7 | 1 周 | 大部分完成：覆盖率未到 85%，CI 未在 GitHub 上跑过，Playwright 未做 | — |
 | 5 | 可观测性与前端收尾 | CD8–CD11、EN8、FE4–FE10 | 3–5 天 | 完成 | — |
 
@@ -106,9 +106,9 @@
 - [x] **SF10 日志脱敏**（缺口）— 验收：日志里搜不到任何 token。
   〔进展 2026-12-29：逐条检查了日志语句，没有任何一处输出 token、密码或 Authorization 头；GORM 日志里的 SQL 字面量替换为 ?，请求日志不记录查询串；访问日志只记路径模板〕
 - [x] **SF11 依赖扫描**（缺口）— 验收：`govulncheck ./...` 和 `npm audit` 零高危。
-  〔进展 2026-12-29：{{VULN_NOTE}}〕
+  〔进展 2026-12-29：npm audit 0 个漏洞；govulncheck（go1.26.12）调用链上 0 个漏洞，另有 2 个在 goose 间接依赖的 aws-sdk-go 里、代码没有调用。为此把 amqp091-go、quic-go、aws-sdk-go 升到无已知漏洞的版本，go.mod 钉了 toolchain go1.26.12〕
 - [x] **SF12 最小权限**（缺口）— 数据库账号只对本库有权限，容器非 root。验收：用应用账号建库、删库都会失败。
-  〔进展 2026-12-29：容器栈里的 MySQL 应用账号由 MYSQL_USER 创建，只有 feedsystem 库的权限{{SF12_NOTE}}；后端容器以 uid 10001 的非 root 用户运行〕
+  〔进展 2026-12-29：容器栈里的 MySQL 应用账号由 MYSQL_USER 创建，只有 feedsystem 库的权限（容器栈里实测：应用账号 CREATE DATABASE 被拒，权限只有 feedsystem.*）；后端容器以 uid 10001 的非 root 用户运行〕
 
 ## 三、代码质量与架构（15 → 13）
 
@@ -122,7 +122,7 @@
   〔进展 2026-12-29：用 deadcode + staticcheck U1000 清掉了未挂载的 token 配额中间件、重复的 JWT 中间件、无调用方的仓库方法与辅助函数；staticcheck 零输出〕
 - [x] **CD5 配置集中**（代码）— 定位：`internal/account/service.go` 的 `UploadAvatar` 写死了 `http://localhost:8081` 和 `./uploads`。统一走配置，启动时校验必填项。验收：改 `storage.base_url` 后头像和视频地址跟着变。
 - [x] **CD6 并发安全**（代码）— SSE Hub 的发送与关闭加保护；缓存写入不再用会被取消的 context（`internal/feed/service.go` 的 `go fs.cache.Set`）。验收：`go test -race ./...` 通过。
-  〔进展 2026-12-29：{{RACE_NOTE}}〕
+  〔进展 2026-12-29：两次在 Linux 容器里跑 go test -race：跑完的包都没有数据竞争，但没有一次完整跑完——本机内存不足，Docker Desktop 在竞态编译期间崩了 4 次。完整的 -race 通过交给 CI（每次推送都跑）〕
 - [x] **CD7 消除 N+1**（代码）— `internal/social/service.go` 的 `GetFollowers`、`GetFollowing`；`internal/message/service.go` 的 `GetMessages`、`GetConversations`；Feed 的点赞状态。验收：一次 20 条的 Feed 请求，SQL 不超过 5 条。
   〔进展 2026-12-29：评论列表、点赞列表、最新 Feed 各有一个“查询次数不随条数增长”的测试：10 条与 50 条的 SQL 条数相同，Feed 一页不超过 5 条〕
 - [x] **CD8 结构化日志**（缺口）— `slog` 替换全部 `log.Printf`，带 request id。验收：每条日志是 JSON，含路径、状态码、耗时。
@@ -130,7 +130,7 @@
 - [x] **CD9 指标**（缺口）— Prometheus 暴露 QPS、延迟、错误率、队列积压。验收：`/metrics` 可抓取。
   〔进展 2026-12-29：Prometheus：http_requests_total、http_request_duration_seconds、在途请求数、panic 计数、Go 运行时指标、各队列与死信队列的积压；挂在独立的 9090 端口〕
 - [x] **CD10 优雅关停**（缺口）— `cmd/main.go` 现在是 `r.Run`。先停消费，再关 HTTP，等待在途请求。验收：`docker stop` 后在途请求正常完成。
-  〔进展 2026-12-29：{{SHUTDOWN_NOTE}}〕
+  〔进展 2026-12-29：收到 SIGTERM 后先停消费者，再断开 SSE，等在途请求后退出；容器栈里 docker stop 实测 1 秒退出、退出码 0，日志按顺序记录了 Worker 停止与 Shutdown complete〕
 - [x] **CD11 游标分页**（实测）— 最新流和关注流用 `(created_at, id)`。验收：翻页期间有新视频插入也不重不漏。
   〔进展 2026-12-29：最新流和关注流用 v1_ 前缀的键集游标（base64 的 created_at:id），响应同时给 next_cursor 与旧的 next，老客户端不受影响。单测与路由测试覆盖〕
 - [x] **CD12 lint 零告警**（缺口）— `gofmt`、`golangci-lint`。验收：lint 失败会阻止合并。
@@ -143,13 +143,13 @@
 - [x] **TS2 去掉 skip 即通过**（代码）— 没有 RabbitMQ 时用例直接跳过（未提交版本有 22 处 `t.Skip`）。验收：默认测试输出里没有 SKIP。
   〔进展 2026-12-29：默认测试输出里没有 SKIP；依赖 ffmpeg 的用例在没有 ffmpeg 的环境里改为直接写入视频记录，需要真实模型的用例移到 integration 标签〕
 - [ ] **TS3 service 层单测**（缺口）— 覆盖核心规则和错误分支。验收：业务包覆盖率不低于 70%，account、like、comment 不低于 85%。
-  〔进展 2026-12-29：{{COVERAGE_NOTE}}〕
+  〔进展 2026-12-29：合并统计：业务包 70.3%（达标）；account 78.9%、like 81.9%、comment 77.1%，都没到 85%。剩下的未覆盖主要是依赖真实 Redis / Elasticsearch / 模型的路径〕
 - [x] **TS4 路由测试**（缺口）— httptest 覆盖每个端点的状态码矩阵。验收：每个端点覆盖适用的 200、400、401、403、404。
   〔进展 2026-12-29：internal/app 里用 httptest 把整条链路跑在 sqlite 上，覆盖账号、Feed、视频、点赞、评论、社交、私信、搜索、商城、小游戏、举报、鉴权守卫、限流、请求体上限、静态文件〕
 - [x] **TS5 端到端冒烟脚本化**（缺口）— 注册、登录、上传、Feed、点赞、评论、关注、私信、SSE。验收：一条命令跑完，失败时指出是哪一步。
   〔进展 2026-12-29：go run ./cmd/e2e：25 步走完注册、登录、上传、Feed、播放上报、点赞、评论、关注、主页、关注流、SSE、私信、搜索历史、登出、指标；哪一步失败就停在哪一步〕
 - [ ] **TS6 CI 门禁**（缺口）— lint、`go test -race`、`govulncheck`、前端类型检查和构建。验收：PR 不全绿不能合并。
-  〔进展 2026-12-29：{{CI_NOTE}}〕
+  〔进展 2026-12-29：.github/workflows/ci.yml：golangci-lint、go vet、go test -race、govulncheck、前端 lint / 格式 / 测试 / 构建、两个镜像构建。还没有在 GitHub 上跑过，分支保护也没配〕
 - [x] **TS7 前端测试**（缺口）— Vitest 测 store 和拦截器，Playwright 测登录和评论。验收：刷新 token 和评论含空格两条用例通过。
   〔进展 2026-12-29：Vitest 覆盖 store（登录态、登出、刷新）、toast、拦截器，共 22 个用例；Playwright 没有引入〕
 
@@ -160,7 +160,7 @@
 - [ ] **EN2 仓库瘦身**（实测）— 移除两个 exe（约 95MB）、`uploads/`、`coverage`、测试视频分片、`cmd.exe`；把 `frontend/package-lock.json` 移出 `.gitignore` 并提交。验收：仓库小于 5MB；`npm ci` 能成功。
   〔进展 2026-12-29：见进展记录：历史未重写，需要你决定〕
 - [x] **EN3 compose 补全应用服务**（缺口）— 已提交版本没有 compose，未提交版本的 compose 只有四个依赖服务。加 backend、worker、frontend、nginx 和健康检查。验收：`docker compose up -d` 后打开浏览器就能用。
-  〔进展 2026-12-29：{{COMPOSE_NOTE}}〕
+  〔进展 2026-12-29：deploy/compose.yaml：mysql / redis / rabbitmq + migrate + backend + smoke + frontend(nginx)，每个服务有内存上限和健康检查。实测栈能起来，冒烟 25 步全过，视频 / 封面 / Range / SPA 路由经 nginx 正常〕
 - [x] **EN4 Dockerfile**（缺口）— 多阶段构建，含 ffmpeg，非 root。验收：构建可复现，启动即连上依赖。
   〔进展 2026-12-29：后端多阶段构建（golang:1.26 编译，alpine 运行，含 ffmpeg，非 root，CGO 关闭）；前端 node 构建 + nginx 托管并代理 /api 与 SSE〕
 - [x] **EN5 数据库迁移**（代码）— 用 golang-migrate 或 goose，启动时不再 AutoMigrate（`internal/db/db.go`）。验收：全新库和已有库都能升到最新版本。
@@ -276,3 +276,82 @@
 4. 仓库里还留着本地开发的默认口令（`configs/config.yaml`、`docker-compose.yml` 里的 123456、password123）。生产部署必须用环境变量覆盖。compose 的参数化放到 EN3 一起做，现在改动会重建你存有真实数据的容器。
 5. 7 份个人求职文档、IDE 生成的 HTML 指南、根目录的 `package.json` 有意没有提交，留在磁盘上。
 6. Docker Desktop 是这次验证时启动的，仍在运行。恢复到会话前的状态执行 `docker desktop stop`。
+
+---
+
+### 2026-12-29：顺序 3、4、5
+
+**在哪里**
+
+- 全部在会话工作树的分支 `improve-8-5` 上，基于 `fa38dc3`（已推送的 master）。本轮 16 个提交，从 `ab80477` 到 `12ae7d5`，**尚未推送**。
+- 主目录 `master` 没有动。
+
+**做了什么**
+
+| 顺序 | 清单项 | 落点 |
+|---|---|---|
+| 3 数据层与地基 | FN10–FN14、CD1、CD2、CD3、CD4、CD7、CD11、EN5、EN6 | 播放去重上报、主页真实统计、LIKE 转义、搜索历史唯一、token 与账号当前登记比对、MQ 重试 / 死信 / 幂等、评论只通知作者、点赞评论计数同事务、统一的参数绑定与错误码、deadcode 清理、查询次数断言、键集游标、goose 迁移、探针 |
+| 4 测试与工程 | TS1–TS5、TS7、CD12、EN3、EN4、EN7、SF6、SF10–SF12 | 整条链路的路由测试、`cmd/e2e` 冒烟、golangci-lint 零告警、Dockerfile 与 compose、README、最小权限账号 |
+| 5 可观测与前端 | CD8–CD10、EN8、FE4–FE10、FN15 | slog JSON、Prometheus、优雅关停、依赖升级、toast、去 any、游标翻页、评论分页、删作品、改密码、SSE 退避、ESLint / Prettier |
+
+**证据**
+
+| 验证 | 结果 |
+|---|---|
+| 构建 | `go build ./...`、`go vet ./...` 通过；`golangci-lint run` 0 issues；前端 `vue-tsc` + `vite build`、ESLint、Prettier 全过 |
+| Go 测试 | 全部包通过，默认输出没有 SKIP；Go 测试函数从 413 增加到 494 |
+| 覆盖率 | 业务包 70.3%；account 78.9 / like 81.9 / comment 77.1（目标 85，没到）；整体 63% |
+| 前端测试 | Vitest 22 个用例通过 |
+| 漏洞扫描 | npm audit 0；govulncheck 调用链上 0（另有 2 个在未调用的间接依赖里） |
+| 接口端到端 | 一次性容器（MySQL 8 / Redis 7 / RabbitMQ 3）上 `cmd/e2e` 25 步全过；容器栈里再跑一遍 25 步全过 |
+| 容器栈 | `docker compose -f deploy/compose.yaml up` 起得来；页面、`/api`、视频与封面、Range 请求、SPA 路由经 nginx 正常；浏览器里视频 readyState 4、无报错 |
+| 优雅关停 | `docker stop backend` 1 秒退出，退出码 0，日志依次记录消费者停止 → Shutdown complete |
+| 最小权限 | 应用账号 `CREATE DATABASE` 被拒，`SHOW GRANTS` 只有 `feedsystem.*`；容器以 uid 10001 运行 |
+| 竞态 | Linux 容器里两次部分运行：跑完的包 0 个数据竞争；没有完整跑完（见下） |
+
+**测试暴露并修掉的问题**（单元测试以前没有覆盖到）
+
+- Feed 服务拿到一个“非 nil 接口包着 nil 指针”的 Redis 客户端时直接 panic；应用组装层现在传 nil 接口，没有 Redis 时播放去重退化为进程内实现。
+- 重复用户名注册返回 500：sqlite 下的唯一冲突没有被识别，开启 GORM 的 `TranslateError` 并统一了判断。
+- 超过上限的请求体返回 400，现在返回 413 + 专门的错误码。
+- 小游戏排行榜在没有 Redis 时空指针崩溃，现在返回 503；榜单返回空。
+- 手动触发超时关单的接口任何登录用户都能调，改为仅管理员。
+- `GET /api/v1/feed` 被 gin 301 到 `/feed/`，两个路径都直接注册。
+- goose 的 `provider.Close()` 会关掉传入的连接池：服务一启动就“database is closed”，启动时迁移后所有数据库操作都失败。
+- `LOG_LEVEL` 未设置时日志级别解析无限递归，进程直接栈溢出。
+- 点赞走消息队列异步落库：冒烟测试里紧接着取消点赞返回 404，测试改为等待落库后再取消（同时验证了队列链路）。
+- Dockerfile：RUN 指令中间的注释行截断了后续命令（`adduser` 根本没执行）；`adduser -S` 不会建同名组，`chown app:app` 失败。
+- nginx 只代理了 `/api/`，视频和封面被当成前端路由返回 index.html；补了 `/uploads/` 并支持 Range。
+- MySQL 首次初始化时探活用 `-h localhost` 会误判为就绪，迁移容器连接被拒；探活改走 TCP 并加重试。
+
+**行为变化**（合并后生效，需要知道）
+
+- **单账号单会话**：重新登录会换发整套 token，旧设备 / 旧标签页会被登出；改名后也会换发 token。
+- 没有配置的依赖（Redis、RabbitMQ、ES）按“未启用”处理：点赞、评论走同步路径，探针按正常处理。
+- 日志默认 JSON（本地 `LOG_FORMAT=text`）；指标在独立的 9090 端口。
+- 启动时自动迁移默认开启，生产环境建议 `DATABASE_AUTO_MIGRATE=false` 并单独执行 `go run ./cmd/migrate up`；表结构落后于代码时拒绝启动。
+- `go.mod` 钉了 `toolchain go1.26.12`：你的 go 环境里 `GOSUMDB=off` 会挡住首次下载，先执行一次 `GOSUMDB=sum.golang.google.cn go version`。
+- 依赖升级：amqp091-go 1.11 → 1.17、quic-go、x/crypto、x/net；前端 Vite 7、vitest 5、pinia 3、`@lucide/vue`（替换已废弃的 lucide-vue-next）。
+- 评论通知只推给视频作者（回复时再给被回复的评论作者），不再广播。
+- 搜索历史同一关键词只保留一条（迁移会清掉旧库里的重复行，搜索历史表会建唯一索引）。
+- 超时关单接口、`/metrics` 端口、`cmd/migrate`、`cmd/e2e` 是新增的；`README.md` 换成了项目文档，面试手册在 `docs/INTERVIEW_QA.md`。
+
+**没做到或没验证的**
+
+- TS3：account / like / comment 没到 85%。剩下的未覆盖基本都要真实的 Redis / ES / 模型才能跑到。
+- TS6：CI 写好了但没在 GitHub 上跑过；“不全绿不能合并”需要在仓库设置里配分支保护。
+- TS7：Playwright 没有引入，前端只有 Vitest。
+- CD6：`go test -race` 没有在本机完整跑完。两次 Linux 容器运行里跑完的包都没有数据竞争，但 Docker Desktop 在竞态编译期间崩了 4 次（本机 15GB 内存，提交余量经常不到 1GB）。CI 每次推送都会跑完整的 `-race`，以它为准。
+- FE7 断网恢复后实时消息自动恢复、FE8 打开 Feed 只请求 1–2 个视频文件：代码已改，没有在浏览器里断网实测（只确认了页面渲染 2 个 video 元素且当前视频可播放）。
+- EN2 历史重写、SF1 密钥轮换仍然待你决定。
+
+**需要你决定或操作**
+
+1. 推送与合并：`improve-8-5` 比 `master` 多 16 个提交，确认后我推送并开 PR，让 CI 跑一次完整的 `-race` 和 govulncheck。
+2. Docker Desktop 仍在运行。每次 Docker 重启，你的 `feedsystem_video_go-backend-1 / worker-1 / frontend-1`（重启策略 always）都会自动起来，其中 backend 因为 MySQL / Redis 没开在不停重启。不想让它们回来就执行 `docker update --restart=no` 这三个容器再停掉。
+3. 本轮留下的镜像：`feedsystem-app/backend`（434MB）和 `feedsystem-app/frontend`（74MB）；应用栈和临时容器、卷都已清掉。
+4. 这台机器的内存是本轮最大的阻碍：Docker 崩了 4 次、`go build` / `vite build` / govulncheck 都 OOM 过。以后跑重任务前先关掉占内存的程序。
+
+**复评分（估算）**
+
+按同一套方法约 84 分（顺序 2 后约 63）：功能正确性 20 → 23，安全 15 → 17.5，代码质量 9 → 13，测试 4 → 7.5，工程化 5 → 12，前端 10 → 12。离 87 还差的部分主要在测试（覆盖率与 CI 未验证）和密钥轮换 / 历史重写这两项需要你决定的事。这是按已完成的条目推算的，没有重新做一遍缺陷排查。
