@@ -56,7 +56,7 @@
 
 | 顺序 | 内容 | 条目 | 预估 | 状态 | 复评分 |
 |---|---|---|---|---|---|
-| 1 | 提交推送、轮换密钥、仓库瘦身 | EN1、EN2、SF1 | 半天到 1 天 | 代码部分完成并已推送；历史未清理，密钥未轮换（需要你决定） | — |
+| 1 | 提交推送、轮换密钥、仓库瘦身 | EN1、EN2、SF1 | 半天到 1 天 | 代码部分完成并已推送（master = 16611e0）；历史未清理，密钥未轮换（需要你决定） | — |
 | 2 | 修已确认的故障和漏洞 | FN1–FN9、SF2–SF5、SF7、SF8、FE1–FE3 | 3–5 天 | 完成（另完成 SF9、FN16、CD5） | 约 63（估算，见进展记录） |
 | 3 | 数据层与代码地基 | FN10–FN16、CD1–CD7、EN5、EN6 | 1–2 周 | 完成（完成；-race 未在本机完整跑完） | — |
 | 4 | 测试与 CI | TS1–TS7、CD12、EN3、EN4、EN7 | 1 周 | 大部分完成：覆盖率未到 85%，CI 未在 GitHub 上跑过，Playwright 未做 | — |
@@ -283,7 +283,7 @@
 
 **在哪里**
 
-- 全部在会话工作树的分支 `improve-8-5` 上，基于 `fa38dc3`（已推送的 master）。本轮 16 个提交，从 `ab80477` 到 `12ae7d5`，**尚未推送**。
+- 全部在会话工作树的分支 `improve-8-5` 上，基于 `fa38dc3`（已推送的 master）。本轮的提交从 `ab80477` 开始，2026-12-29 已连同后续的启动脚本、README 一起快进推送到 GitHub `master`（`fa38dc3..16611e0`）。
 - 主目录 `master` 没有动。
 
 **做了什么**
@@ -347,7 +347,7 @@
 
 **需要你决定或操作**
 
-1. 推送与合并：`improve-8-5` 比 `master` 多 16 个提交，确认后我推送并开 PR，让 CI 跑一次完整的 `-race` 和 govulncheck。
+1. 推送与合并：已完成——2026-12-29 快进推送到 GitHub `master`（`fa38dc3..16611e0`），CI 会在这次推送上跑完整的 `-race` 和 govulncheck，到仓库的 Actions 页面查看结果（本机没有 gh，没法替你看）。
 2. Docker Desktop 仍在运行。每次 Docker 重启，你的 `feedsystem_video_go-backend-1 / worker-1 / frontend-1`（重启策略 always）都会自动起来，其中 backend 因为 MySQL / Redis 没开在不停重启。不想让它们回来就执行 `docker update --restart=no` 这三个容器再停掉。
 3. 本轮留下的镜像：`feedsystem-app/backend`（434MB）和 `feedsystem-app/frontend`（74MB）；应用栈和临时容器、卷都已清掉。
 4. 这台机器的内存是本轮最大的阻碍：Docker 崩了 4 次、`go build` / `vite build` / govulncheck 都 OOM 过。以后跑重任务前先关掉占内存的程序。
