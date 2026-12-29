@@ -2,7 +2,6 @@ package comment
 
 import (
 	"net/http"
-	"strconv"
 
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/middleware"
@@ -29,20 +28,17 @@ func (h *CommentHandler) CreateComment(c *gin.Context) {
 		return
 	}
 
-	videoIDStr := c.Param("video_id")
-	videoID, err := strconv.ParseUint(videoIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	videoID, ok := middleware.IDParam(c, "video_id")
+	if !ok {
 		return
 	}
 
 	var req CreateCommentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 
-	resp, err := h.commentService.CreateComment(c.Request.Context(), accountID, uint(videoID), req.Content, req.ReplyTo)
+	resp, err := h.commentService.CreateComment(c.Request.Context(), accountID, videoID, req.Content, req.ReplyTo)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -60,14 +56,12 @@ func (h *CommentHandler) DeleteComment(c *gin.Context) {
 		return
 	}
 
-	commentIDStr := c.Param("comment_id")
-	commentID, err := strconv.ParseUint(commentIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	commentID, ok := middleware.IDParam(c, "comment_id")
+	if !ok {
 		return
 	}
 
-	err = h.commentService.DeleteComment(c.Request.Context(), uint(commentID), accountID)
+	err = h.commentService.DeleteComment(c.Request.Context(), commentID, accountID)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -79,20 +73,14 @@ func (h *CommentHandler) DeleteComment(c *gin.Context) {
 // ListComments 获取评论列表
 // GET /api/videos/:video_id/comments?page=1&limit=20
 func (h *CommentHandler) ListComments(c *gin.Context) {
-	videoIDStr := c.Param("video_id")
-	videoID, err := strconv.ParseUint(videoIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	videoID, ok := middleware.IDParam(c, "video_id")
+	if !ok {
 		return
 	}
 
-	pageStr := c.DefaultQuery("page", "1")
-	limitStr := c.DefaultQuery("limit", "20")
+	page, limit := middleware.PageParams(c, 20, 100)
 
-	page, _ := strconv.Atoi(pageStr)
-	limit, _ := strconv.Atoi(limitStr)
-
-	resp, err := h.commentService.ListComments(c.Request.Context(), uint(videoID), page, limit)
+	resp, err := h.commentService.ListComments(c.Request.Context(), videoID, page, limit)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return

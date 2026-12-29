@@ -96,6 +96,14 @@ func (r *benchmarkVideoRepo) FindLatest(ctx context.Context, limit, offset int) 
 	return r.videos[:n], nil
 }
 
+func (r *benchmarkVideoRepo) FindLatestBefore(ctx context.Context, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*video.Video, error) {
+	return r.FindLatest(ctx, limit, 0)
+}
+
+func (r *benchmarkVideoRepo) FindByAccountIDsBefore(ctx context.Context, accountIDs []uint, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*video.Video, error) {
+	return r.FindByAccountIDs(ctx, accountIDs, limit, 0)
+}
+
 func (r *benchmarkVideoRepo) FindByID(ctx context.Context, id uint) (*video.Video, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -228,7 +236,9 @@ type benchmarkLikeRepo struct{}
 
 func newBenchmarkLikeRepo() *benchmarkLikeRepo { return &benchmarkLikeRepo{} }
 
-func (r *benchmarkLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, error) { return true, nil }
+func (r *benchmarkLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, error) {
+	return true, nil
+}
 func (r *benchmarkLikeRepo) DeleteLike(ctx context.Context, accountID, videoID uint) error {
 	return nil
 }
@@ -284,6 +294,16 @@ func (r *benchmarkSocialRepo) GetFollowingIDs(ctx context.Context, accountID uin
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.following[accountID], nil
+}
+
+func (r *benchmarkSocialRepo) FilterFollowing(ctx context.Context, accountID uint, targetIDs []uint) (map[uint]bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	result := make(map[uint]bool)
+	for _, id := range r.following[accountID] {
+		result[id] = true
+	}
+	return result, nil
 }
 
 func min(a, b int) int {

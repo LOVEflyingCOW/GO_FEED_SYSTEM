@@ -2,7 +2,6 @@ package video
 
 import (
 	"net/http"
-	"strconv"
 
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/middleware"
@@ -57,7 +56,7 @@ func (h *VideoHandler) UploadVideo(c *gin.Context) {
 }
 
 type updateVisibilityRequest struct {
-	Visibility string `json:"visibility" binding:"required"`
+	Visibility string `json:"visibility" binding:"required,oneof=public private unlisted"`
 }
 
 // UpdateVisibility 修改视频可见性，仅作者本人可操作。
@@ -67,37 +66,32 @@ func (h *VideoHandler) UpdateVisibility(c *gin.Context) {
 		apierror.AbortWithError(c, err)
 		return
 	}
-	// 路由声明的是 /:id，这里必须读同名的参数，否则恒返回 400
-	videoID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	videoID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
 	var req updateVisibilityRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
-	if err := h.videoService.UpdateVisibility(c.Request.Context(), uint(videoID), accountID, req.Visibility); err != nil {
+	if err := h.videoService.UpdateVisibility(c.Request.Context(), videoID, accountID, req.Visibility); err != nil {
 		apierror.AbortWithError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"video_id": videoID, "visibility": req.Visibility})
 }
 
-// GetVideo 获取视频详情
+// GetVideo 获取视频详情。读取详情本身不改变播放数，播放由 ReportView 上报。
 func (h *VideoHandler) GetVideo(c *gin.Context) {
-	videoIDStr := c.Param("id")
-	videoID, err := strconv.ParseUint(videoIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	videoID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
 	requestAccountID, _ := middleware.GetAccountID(c)
 
-	resp, err := h.videoService.GetVideo(c.Request.Context(), uint(videoID), requestAccountID)
+	resp, err := h.videoService.GetVideo(c.Request.Context(), videoID, requestAccountID)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -108,26 +102,13 @@ func (h *VideoHandler) GetVideo(c *gin.Context) {
 
 // ListVideos 获取用户视频列表
 func (h *VideoHandler) ListVideos(c *gin.Context) {
-	accountIDStr := c.Param("account_id")
-	accountID, err := strconv.ParseUint(accountIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	accountID, ok := middleware.IDParam(c, "account_id")
+	if !ok {
 		return
 	}
+	page, limit := middleware.PageParams(c, 20, 100)
 
-	pageStr := c.DefaultQuery("page", "1")
-	limitStr := c.DefaultQuery("limit", "20")
-
-	page, err := strconv.Atoi(pageStr)
-	if err != nil {
-		page = 1
-	}
-	limit, err := strconv.Atoi(limitStr)
-	if err != nil {
-		limit = 20
-	}
-
-	resp, err := h.videoService.ListVideos(c.Request.Context(), uint(accountID), page, limit)
+	resp, err := h.videoService.ListVideos(c.Request.Context(), accountID, page, limit)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -136,22 +117,22 @@ func (h *VideoHandler) ListVideos(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// ReportView 上报视频播放
+// ReportView 上报视频播放。同一个观众在一段时间内重复观看同一个视频只计一次，
+// counted 告诉调用方这次有没有被计入。
 func (h *VideoHandler) ReportView(c *gin.Context) {
-	videoIDStr := c.Param("id")
-	videoID, err := strconv.ParseUint(videoIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	videoID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
+	accountID, _ := middleware.GetAccountID(c)
 
-	err = h.videoService.ReportView(c.Request.Context(), uint(videoID))
+	counted, err := h.videoService.ReportView(c.Request.Context(), videoID, accountID, c.ClientIP())
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "view reported"})
+	c.JSON(http.StatusOK, gin.H{"message": "view reported", "counted": counted})
 }
 
 // DeleteVideo 删除视频
@@ -162,15 +143,12 @@ func (h *VideoHandler) DeleteVideo(c *gin.Context) {
 		return
 	}
 
-	videoIDStr := c.Param("id")
-	videoID, err := strconv.ParseUint(videoIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	videoID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
-	err = h.videoService.DeleteVideo(c.Request.Context(), uint(videoID), accountID)
-	if err != nil {
+	if err := h.videoService.DeleteVideo(c.Request.Context(), videoID, accountID); err != nil {
 		apierror.AbortWithError(c, err)
 		return
 	}

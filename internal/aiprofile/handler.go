@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/middleware"
@@ -22,7 +21,7 @@ func NewHandler(service *Service) *Handler {
 }
 
 type recordRequest struct {
-	Events []EventInput `json:"events"`
+	Events []EventInput `json:"events" binding:"required,min=1,max=50"`
 }
 
 // RecordEvents 批量上报曝光 / 播放 / 完播 / 点赞 / 评论 / 不喜欢。
@@ -34,8 +33,7 @@ func (h *Handler) RecordEvents(c *gin.Context) {
 	}
 
 	var req recordRequest
-	if err := c.ShouldBindJSON(&req); err != nil || len(req.Events) == 0 {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 
@@ -88,17 +86,8 @@ func (h *Handler) Clear(c *gin.Context) {
 
 // Export 以 NDJSON 导出最近 days 天的原始行为事件，供离线训练与反馈分析。
 func (h *Handler) Export(c *gin.Context) {
-	days, err := strconv.Atoi(c.DefaultQuery("days", "7"))
-	if err != nil || days <= 0 {
-		days = 7
-	}
-	if days > 90 {
-		days = 90
-	}
-	limit, err := strconv.Atoi(c.DefaultQuery("limit", "10000"))
-	if err != nil || limit <= 0 {
-		limit = 10000
-	}
+	days := daysQuery(c)
+	limit := exportLimitQuery(c)
 
 	events, err := h.service.ExportEvents(c.Request.Context(), days, limit)
 	if err != nil {
@@ -119,13 +108,7 @@ func (h *Handler) Export(c *gin.Context) {
 
 // Stats 返回最近 days 天的行为与画像汇总，仅管理端访问。
 func (h *Handler) Stats(c *gin.Context) {
-	days, err := strconv.Atoi(c.DefaultQuery("days", "7"))
-	if err != nil || days <= 0 {
-		days = 7
-	}
-	if days > 90 {
-		days = 90
-	}
+	days := daysQuery(c)
 
 	report, err := h.service.Stats(c.Request.Context(), days)
 	if err != nil {
@@ -137,13 +120,7 @@ func (h *Handler) Stats(c *gin.Context) {
 
 // VariantStats 返回最近 days 天按实验分组拆分的指标报表，仅管理端访问。
 func (h *Handler) VariantStats(c *gin.Context) {
-	days, err := strconv.Atoi(c.DefaultQuery("days", "7"))
-	if err != nil || days <= 0 {
-		days = 7
-	}
-	if days > 90 {
-		days = 90
-	}
+	days := daysQuery(c)
 
 	reports, err := h.service.VariantStats(c.Request.Context(), days)
 	if err != nil {
@@ -182,10 +159,26 @@ func (h *Handler) RebuildProfile(c *gin.Context) {
 }
 
 func (h *Handler) paramAccountID(c *gin.Context) (uint, bool) {
-	value, err := strconv.ParseUint(c.Param("account_id"), 10, 64)
-	if err != nil || value == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "account_id 非法"})
-		return 0, false
+	return middleware.IDParam(c, "account_id")
+}
+
+// daysQuery 读取统计窗口天数，默认 7 天，最长 90 天。
+func daysQuery(c *gin.Context) int {
+	days := middleware.IntQuery(c, "days", 7)
+	if days <= 0 {
+		days = 7
 	}
-	return uint(value), true
+	if days > 90 {
+		days = 90
+	}
+	return days
+}
+
+// exportLimitQuery 读取导出条数上限，默认 10000。
+func exportLimitQuery(c *gin.Context) int {
+	limit := middleware.IntQuery(c, "limit", 10000)
+	if limit <= 0 {
+		limit = 10000
+	}
+	return limit
 }

@@ -2,7 +2,6 @@ package game
 
 import (
 	"net/http"
-	"strconv"
 
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/middleware"
@@ -48,9 +47,8 @@ func (h *Handler) UploadGame(c *gin.Context) {
 
 // GetGame 获取小游戏详情
 func (h *Handler) GetGame(c *gin.Context) {
-	gameID, err := parseGameID(c)
-	if err != nil {
-		apierror.AbortWithError(c, err)
+	gameID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
@@ -65,7 +63,7 @@ func (h *Handler) GetGame(c *gin.Context) {
 
 // ListGames 获取游戏列表
 func (h *Handler) ListGames(c *gin.Context) {
-	page, limit := parsePage(c)
+	page, limit := middleware.PageParams(c, 20, 100)
 	keyword := c.Query("keyword")
 
 	resp, err := h.service.ListGames(c.Request.Context(), page, limit, keyword)
@@ -85,7 +83,7 @@ func (h *Handler) ListMyGames(c *gin.Context) {
 		return
 	}
 
-	page, limit := parsePage(c)
+	page, limit := middleware.PageParams(c, 20, 100)
 	resp, err := h.service.ListMyGames(c.Request.Context(), accountID, page, limit)
 	if err != nil {
 		apierror.AbortWithError(c, err)
@@ -97,9 +95,8 @@ func (h *Handler) ListMyGames(c *gin.Context) {
 
 // ReportPlay 上报游玩次数
 func (h *Handler) ReportPlay(c *gin.Context) {
-	gameID, err := parseGameID(c)
-	if err != nil {
-		apierror.AbortWithError(c, err)
+	gameID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
@@ -119,9 +116,8 @@ func (h *Handler) DeleteGame(c *gin.Context) {
 		return
 	}
 
-	gameID, err := parseGameID(c)
-	if err != nil {
-		apierror.AbortWithError(c, err)
+	gameID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
@@ -141,15 +137,13 @@ func (h *Handler) SubmitScore(c *gin.Context) {
 		return
 	}
 
-	gameID, err := parseGameID(c)
-	if err != nil {
-		apierror.AbortWithError(c, err)
+	gameID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
 	var req SubmitScoreRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 
@@ -164,14 +158,12 @@ func (h *Handler) SubmitScore(c *gin.Context) {
 
 // GetLeaderboard 获取排行榜
 func (h *Handler) GetLeaderboard(c *gin.Context) {
-	gameID, err := parseGameID(c)
-	if err != nil {
-		apierror.AbortWithError(c, err)
+	gameID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
-	limitStr := c.DefaultQuery("limit", "20")
-	limit, _ := strconv.Atoi(limitStr)
+	limit := middleware.IntQuery(c, "limit", 20)
 
 	entries, err := h.service.GetLeaderboard(c.Request.Context(), gameID, limit)
 	if err != nil {
@@ -180,18 +172,4 @@ func (h *Handler) GetLeaderboard(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"leaderboard": entries})
-}
-
-func parseGameID(c *gin.Context) (uint, error) {
-	v, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		return 0, apierror.ErrInvalidID
-	}
-	return uint(v), nil
-}
-
-func parsePage(c *gin.Context) (int, int) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	return page, limit
 }

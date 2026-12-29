@@ -64,7 +64,7 @@ type FeedInvalidator interface {
 }
 
 const (
-	maxTitleLength       = 100  // 与 videos.title 的 varchar(255) 留出余量
+	maxTitleLength       = 100 // 与 videos.title 的 varchar(255) 留出余量
 	maxDescriptionLength = 2000
 	maxTagsLength        = 512 // 与 videos.tags 的 varchar(512) 对齐
 )
@@ -82,6 +82,7 @@ type VideoService struct {
 	contentAnalyzer     ContentAnalyzePublisher
 	vectorRemover       VectorRemover
 	feedInvalidator     FeedInvalidator
+	viewDeduper         ViewDeduper
 }
 
 func NewVideoService(videoRepository VideoRepo, accountRepo account.AccountRepo, uploadService *UploadService, baseURL string, timeline TimelineService) *VideoService {
@@ -91,6 +92,15 @@ func NewVideoService(videoRepository VideoRepo, accountRepo account.AccountRepo,
 		uploadService:   uploadService,
 		baseURL:         baseURL,
 		timeline:        timeline, //传入时间线服务
+		// 没有注入 Redis 时先在进程内去重，避免同一个视频被反复计数
+		viewDeduper: newMemoryViewDeduper(),
+	}
+}
+
+// SetViewDeduper 注入播放去重器；未注入时用进程内去重。
+func (vs *VideoService) SetViewDeduper(d ViewDeduper) {
+	if d != nil {
+		vs.viewDeduper = d
 	}
 }
 
@@ -342,16 +352,7 @@ func (vs *VideoService) GetVideo(ctx context.Context, videoID uint, requestAccou
 		return nil, apierror.ErrVideoNotFound
 	}
 
-	if err := vs.videoRepository.IncreaseViewCount(ctx, videoID); err != nil {
-		log.Printf("[WARN] [VideoService] failed to increase view count: %v", err)
-	}
-
-	if vs.popularityPublisher != nil {
-		if err := vs.popularityPublisher.PublishView(videoID, requestAccountID); err != nil {
-			log.Printf("[WARN] [VideoService] failed to publish view popularity: %v", err)
-		}
-	}
-
+	// 读取详情不改变播放数：播放由 ReportView 上报，避免每次打开详情都让计数加一。
 	acc, err := vs.accountRepo.FindByID(ctx, video.AccountID)
 	if err != nil {
 		return nil, err
@@ -368,7 +369,7 @@ func (vs *VideoService) GetVideo(ctx context.Context, videoID uint, requestAccou
 		Duration:     video.Duration,
 		Description:  video.Description,
 		Tags:         video.Tags,
-		ViewCount:    video.ViewCount + 1,
+		ViewCount:    video.ViewCount,
 		LikeCount:    video.LikeCount,
 		CommentCount: video.CommentCount,
 		CreatedAt:    video.CreatedAt,
@@ -453,9 +454,35 @@ func (vs *VideoService) ListVideos(ctx context.Context, accountID uint, page, li
 	}, nil
 }
 
-// ReportView 上报视频播放
-func (vs *VideoService) ReportView(ctx context.Context, videoID uint) error {
-	return vs.videoRepository.IncreaseViewCount(ctx, videoID)
+// ReportView 上报视频播放。同一观众在 ViewCountWindow 内对同一视频的重复播放只计一次，
+// 返回这次有没有被计入。
+func (vs *VideoService) ReportView(ctx context.Context, videoID, accountID uint, clientIP string) (bool, error) {
+	if _, err := vs.videoRepository.FindByID(ctx, videoID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, apierror.ErrVideoNotFound
+		}
+		return false, err
+	}
+
+	if vs.viewDeduper != nil {
+		first, err := vs.viewDeduper.FirstSeen(ctx, viewKey(videoID, accountID, clientIP), ViewCountWindow)
+		if err != nil {
+			log.Printf("[WARN] [VideoService] view dedupe unavailable, counting anyway: %v", err)
+		} else if !first {
+			return false, nil
+		}
+	}
+
+	if err := vs.videoRepository.IncreaseViewCount(ctx, videoID); err != nil {
+		return false, err
+	}
+
+	if vs.popularityPublisher != nil {
+		if err := vs.popularityPublisher.PublishView(videoID, accountID); err != nil {
+			log.Printf("[WARN] [VideoService] failed to publish view popularity: %v", err)
+		}
+	}
+	return true, nil
 }
 
 // DeleteVideo 删除视频：只有作者本人可以删除，非作者一律 403。

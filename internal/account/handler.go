@@ -22,8 +22,7 @@ func NewAccountHandler(accountService *AccountService) *AccountHandler {
 // CreateAccount 创建账户
 func (h *AccountHandler) CreateAccount(c *gin.Context) {
 	var req CreateAccountRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 	if err := h.accountService.CreateAccount(c.Request.Context(), &Account{
@@ -39,8 +38,7 @@ func (h *AccountHandler) CreateAccount(c *gin.Context) {
 // Rename 修改用户名
 func (h *AccountHandler) Rename(c *gin.Context) {
 	var req RenameRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 	accountID, err := middleware.GetAccountID(c)
@@ -59,8 +57,7 @@ func (h *AccountHandler) Rename(c *gin.Context) {
 // UpdateProfile 更新用户资料
 func (h *AccountHandler) UpdateProfile(c *gin.Context) {
 	var req UpdateProfileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 	accountID, err := middleware.GetAccountID(c)
@@ -78,8 +75,7 @@ func (h *AccountHandler) UpdateProfile(c *gin.Context) {
 // ChangePassword 修改密码
 func (h *AccountHandler) ChangePassword(c *gin.Context) {
 	var req ChangePasswordRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 	accountID, err := middleware.GetAccountID(c)
@@ -96,10 +92,8 @@ func (h *AccountHandler) ChangePassword(c *gin.Context) {
 
 // FindByID 根据ID查询用户
 func (h *AccountHandler) FindByID(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	id, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 	acc, err := h.accountService.FindByID(c.Request.Context(), uint(id))
@@ -133,8 +127,7 @@ func (h *AccountHandler) FindByUsername(c *gin.Context) {
 // Login 登录
 func (h *AccountHandler) Login(c *gin.Context) {
 	var req LoginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 	accessToken, refreshToken, acc, err := h.accountService.Login(c.Request.Context(), req.Username, req.Password)
@@ -176,11 +169,7 @@ func (h *AccountHandler) SearchUsers(c *gin.Context) {
 		apierror.AbortWithError(c, apierror.ErrValidation)
 		return
 	}
-	limitStr := c.DefaultQuery("limit", "10")
-	limit, err := strconv.Atoi(limitStr)
-	if err != nil {
-		limit = 10
-	}
+	limit := middleware.IntQuery(c, "limit", 10)
 
 	accounts, err := h.accountService.SearchUsers(c.Request.Context(), keyword, limit)
 	if err != nil {
@@ -209,8 +198,7 @@ func (h *AccountHandler) SearchUsers(c *gin.Context) {
 // Refresh 刷新Token
 func (h *AccountHandler) Refresh(c *gin.Context) {
 	var req RefreshRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 	token, refreshToken, acc, err := h.accountService.Refresh(c.Request.Context(), req.RefreshToken)

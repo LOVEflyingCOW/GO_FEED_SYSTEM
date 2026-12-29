@@ -53,7 +53,7 @@ type ListGamesResponse struct {
 
 // SubmitScoreRequest 分数上报请求
 type SubmitScoreRequest struct {
-	Score int64 `json:"score"`
+	Score int64 `json:"score" binding:"gte=0"`
 }
 
 // SubmitScoreResponse 分数上报响应

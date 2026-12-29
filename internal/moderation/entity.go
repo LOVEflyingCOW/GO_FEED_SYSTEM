@@ -67,15 +67,15 @@ type ModerationRecord struct {
 
 // CreateReportRequest 用户举报请求
 type CreateReportRequest struct {
-	TargetType string `json:"target_type"` // 对象类型：video/comment/user
-	TargetID   uint   `json:"target_id"`   // 对象ID
-	Reason     string `json:"reason"`      // 举报原因
+	TargetType string `json:"target_type" binding:"required,oneof=video comment user"` // 对象类型：video/comment/user
+	TargetID   uint   `json:"target_id" binding:"required,gt=0"`                       // 对象ID
+	Reason     string `json:"reason" binding:"required,max=500"`                       // 举报原因
 }
 
 // ReviewReportRequest 管理员处理举报请求
 type ReviewReportRequest struct {
-	Action string `json:"action"` // 处理动作：resolved / rejected
-	Result string `json:"result"` // 处理结果说明
+	Action string `json:"action" binding:"required,oneof=resolved rejected"` // 处理动作：resolved / rejected
+	Result string `json:"result" binding:"max=1000"`                         // 处理结果说明
 }
 
 // ReportListResponse 举报列表响应

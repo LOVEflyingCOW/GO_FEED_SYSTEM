@@ -252,7 +252,9 @@ type benchmarkLikeRepo struct{}
 
 func newBenchmarkLikeRepo() *benchmarkLikeRepo { return &benchmarkLikeRepo{} }
 
-func (r *benchmarkLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, error) { return true, nil }
+func (r *benchmarkLikeRepo) CreateLike(ctx context.Context, l *like.Like) (bool, error) {
+	return true, nil
+}
 func (r *benchmarkLikeRepo) DeleteLike(ctx context.Context, accountID, videoID uint) error {
 	return nil
 }
@@ -565,4 +567,16 @@ func BenchmarkBuildFeedItems_Optimized(b *testing.B) {
 			}
 		})
 	}
+}
+
+func (r *benchmarkVideoRepo) FindLatestBefore(ctx context.Context, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*video.Video, error) {
+	return r.FindLatest(ctx, limit, 0)
+}
+
+func (r *benchmarkVideoRepo) FindByAccountIDsBefore(ctx context.Context, accountIDs []uint, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*video.Video, error) {
+	return r.FindByAccountIDs(ctx, accountIDs, limit, 0)
+}
+
+func (r *benchmarkSocialRepo) FilterFollowing(ctx context.Context, accountID uint, targetIDs []uint) (map[uint]bool, error) {
+	return map[uint]bool{}, nil
 }

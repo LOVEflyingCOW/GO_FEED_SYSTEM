@@ -2,7 +2,6 @@ package aicreate
 
 import (
 	"net/http"
-	"strconv"
 
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/middleware"
@@ -28,8 +27,7 @@ func (h *Handler) SuggestDraft(c *gin.Context) {
 	}
 
 	var input DraftInput
-	if err := c.ShouldBindJSON(&input); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &input) {
 		return
 	}
 
@@ -49,13 +47,12 @@ func (h *Handler) VideoDraft(c *gin.Context) {
 		return
 	}
 
-	videoID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil || videoID == 0 {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	videoID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
-	result, err := h.service.SuggestVideoDraft(c.Request.Context(), accountID, uint(videoID))
+	result, err := h.service.SuggestVideoDraft(c.Request.Context(), accountID, videoID)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -71,13 +68,12 @@ func (h *Handler) CommentReply(c *gin.Context) {
 		return
 	}
 
-	commentID, err := strconv.ParseUint(c.Param("comment_id"), 10, 64)
-	if err != nil || commentID == 0 {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	commentID, ok := middleware.IDParam(c, "comment_id")
+	if !ok {
 		return
 	}
 
-	result, err := h.service.SuggestCommentReply(c.Request.Context(), accountID, uint(commentID))
+	result, err := h.service.SuggestCommentReply(c.Request.Context(), accountID, commentID)
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return

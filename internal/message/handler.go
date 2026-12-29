@@ -2,7 +2,6 @@ package message
 
 import (
 	"net/http"
-	"strconv"
 
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/middleware"
@@ -26,8 +25,7 @@ func (h *MessageHandler) SendMessage(c *gin.Context) {
 	}
 
 	var req SendMessageRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 
@@ -47,18 +45,12 @@ func (h *MessageHandler) GetMessages(c *gin.Context) {
 		return
 	}
 
-	otherIDStr := c.Param("other_id")
-	otherID, err := strconv.ParseUint(otherIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	otherID, ok := middleware.IDParam(c, "other_id")
+	if !ok {
 		return
 	}
 
-	pageStr := c.DefaultQuery("page", "1")
-	limitStr := c.DefaultQuery("limit", "50")
-
-	page, _ := strconv.Atoi(pageStr)
-	limit, _ := strconv.Atoi(limitStr)
+	page, limit := middleware.PageParams(c, 50, 100)
 
 	messages, total, err := h.messageService.GetMessages(c.Request.Context(), accountID, uint(otherID), page, limit)
 	if err != nil {
@@ -95,11 +87,7 @@ func (h *MessageHandler) GetVideoMessages(c *gin.Context) {
 		return
 	}
 
-	pageStr := c.DefaultQuery("page", "1")
-	limitStr := c.DefaultQuery("limit", "50")
-
-	page, _ := strconv.Atoi(pageStr)
-	limit, _ := strconv.Atoi(limitStr)
+	page, limit := middleware.PageParams(c, 50, 100)
 
 	messages, total, unread, err := h.messageService.GetVideoMessages(c.Request.Context(), accountID, page, limit)
 	if err != nil {
@@ -121,10 +109,8 @@ func (h *MessageHandler) MarkVideoMessageAsRead(c *gin.Context) {
 		return
 	}
 
-	messageIDStr := c.Param("id")
-	messageID, err := strconv.ParseUint(messageIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	messageID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 

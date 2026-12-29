@@ -2,7 +2,6 @@ package moderation
 
 import (
 	"net/http"
-	"strconv"
 
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/middleware"
@@ -29,8 +28,7 @@ func (h *Handler) SubmitReport(c *gin.Context) {
 	}
 
 	var req CreateReportRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 
@@ -47,8 +45,7 @@ func (h *Handler) SubmitReport(c *gin.Context) {
 // GET /api/v1/moderation/admin/reports?status=&page=1&limit=20
 func (h *Handler) ListReports(c *gin.Context) {
 	status := c.Query("status")
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, limit := middleware.PageParams(c, 20, 100)
 
 	resp, err := h.service.ListReports(c.Request.Context(), status, page, limit)
 	if err != nil {
@@ -68,16 +65,13 @@ func (h *Handler) ReviewReport(c *gin.Context) {
 		return
 	}
 
-	reportIDStr := c.Param("id")
-	reportID, err := strconv.ParseUint(reportIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	reportID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
 	var req ReviewReportRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 
@@ -93,8 +87,7 @@ func (h *Handler) ReviewReport(c *gin.Context) {
 // ListRecords 管理员分页查询机器审核记录
 // GET /api/v1/moderation/admin/records?page=1&limit=20
 func (h *Handler) ListRecords(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, limit := middleware.PageParams(c, 20, 100)
 
 	resp, err := h.service.ListModerationRecords(c.Request.Context(), page, limit)
 	if err != nil {

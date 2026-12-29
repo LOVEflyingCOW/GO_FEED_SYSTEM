@@ -423,6 +423,11 @@ func (fs *FeedService) GetFeed(ctx context.Context, req FeedRequest) (*FeedRespo
 	if req.Limit <= 0 || req.Limit > 50 {
 		req.Limit = 20
 	}
+	// 键集翻页没有游标就是首页，与偏移量 0 的查询相同
+	if req.Keyset && req.Before.ID == 0 {
+		req.Keyset = false
+		req.Cursor = 0
+	}
 
 	switch req.Type {
 	case "hot":
@@ -439,19 +444,28 @@ func (fs *FeedService) GetFeed(ctx context.Context, req FeedRequest) (*FeedRespo
 }
 
 func (fs *FeedService) getLatestFeed(ctx context.Context, req FeedRequest) (*FeedResponse, error) {
-	offset := int(req.Cursor)
-	if offset < 0 {
-		offset = 0
+	offset := 0
+	if !req.Keyset {
+		offset = int(req.Cursor)
+		if offset < 0 {
+			offset = 0
+		}
 	}
-	cacheKey := fs.cacheKey("feed:latest:%d:%d:%d:%d", req.AccountID, offset, req.Limit, fs.currentGen(ctx))
+	cacheKey := fs.cacheKey("feed:latest:%d:%s:%d:%d", req.AccountID, pageToken(req), req.Limit, fs.currentGen(ctx))
 	if items, ok := fs.readFeedCache(ctx, cacheKey, CacheTTL); ok {
-		return &FeedResponse{Items: items, HasMore: len(items) == req.Limit, Next: int64(offset) + int64(req.Limit)}, nil
+		return pageResponse(items, len(items) == req.Limit, req, offset), nil
 	}
 
 	var hasMore bool
 	items, err := fs.flight.Do(cacheKey, func() ([]FeedItem, error) {
-		// cursor 是已经翻过的条数：同一页不同 cursor 不会拿到同一批视频
-		videos, err := fs.videoRepo.FindLatest(ctx, req.Limit, offset)
+		var videos []*video.Video
+		var err error
+		if req.Keyset {
+			videos, err = fs.videoRepo.FindLatestBefore(ctx, req.Limit, req.Before.CreatedAt, req.Before.ID)
+		} else {
+			// cursor 是已经翻过的条数：同一页不同 cursor 不会拿到同一批视频
+			videos, err = fs.videoRepo.FindLatest(ctx, req.Limit, offset)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -469,11 +483,26 @@ func (fs *FeedService) getLatestFeed(ctx context.Context, req FeedRequest) (*Fee
 		return nil, err
 	}
 
-	return &FeedResponse{
-		Items:   items,
-		HasMore: hasMore,
-		Next:    int64(offset) + int64(req.Limit),
-	}, nil
+	return pageResponse(items, hasMore, req, offset), nil
+}
+
+// pageToken 标识一页在流里的位置并进入缓存 key：键集翻页用游标本身，旧的偏移量翻页用 "o<offset>"。
+// 两种翻页的位置不会互相撞 key，同一个位置也总是命中同一份缓存。
+func pageToken(req FeedRequest) string {
+	if req.Keyset {
+		return encodeCursor(req.Before)
+	}
+	return "o" + strconv.FormatInt(req.Cursor, 10)
+}
+
+// pageResponse 组装一页的结果。首页两种翻页方式的查询相同，所以只要还有内容就同时给出 next_cursor；
+// 客户端回传 v1_ 游标就走键集翻页，回传数字 next 就走旧的偏移量翻页，两种客户端互不影响。
+func pageResponse(items []FeedItem, hasMore bool, req FeedRequest, offset int) *FeedResponse {
+	resp := &FeedResponse{Items: items, HasMore: hasMore, NextCursor: nextCursor(items, hasMore)}
+	if !req.Keyset {
+		resp.Next = int64(offset) + int64(req.Limit)
+	}
+	return resp
 }
 
 func (fs *FeedService) getHotFeed(ctx context.Context, req FeedRequest) (*FeedResponse, error) {
@@ -606,9 +635,13 @@ func (fs *FeedService) getFollowingFeed(ctx context.Context, req FeedRequest) (*
 		return &FeedResponse{Items: []FeedItem{}, HasMore: false, Next: 0}, nil
 	}
 
-	cacheKey := fs.cacheKey("feed:following:%d:%d:%d:%d", req.AccountID, req.Cursor, req.Limit, fs.currentGen(ctx))
+	offset := int(req.Cursor)
+	if offset < 0 {
+		offset = 0
+	}
+	cacheKey := fs.cacheKey("feed:following:%d:%s:%d:%d", req.AccountID, pageToken(req), req.Limit, fs.currentGen(ctx))
 	if items, ok := fs.readFeedCache(ctx, cacheKey, CacheTTL); ok {
-		return &FeedResponse{Items: items, HasMore: len(items) == req.Limit, Next: req.Cursor + int64(req.Limit)}, nil
+		return pageResponse(items, len(items) == req.Limit, req, offset), nil
 	}
 
 	items, err := fs.flight.Do(cacheKey, func() ([]FeedItem, error) {
@@ -626,7 +659,13 @@ func (fs *FeedService) getFollowingFeed(ctx context.Context, req FeedRequest) (*
 			return []FeedItem{}, nil
 		}
 
-		videos, err := fs.videoRepo.FindByAccountIDs(ctx, followingIDs, req.Limit, int(req.Cursor))
+		var videos []*video.Video
+		var err error
+		if req.Keyset {
+			videos, err = fs.videoRepo.FindByAccountIDsBefore(ctx, followingIDs, req.Limit, req.Before.CreatedAt, req.Before.ID)
+		} else {
+			videos, err = fs.videoRepo.FindByAccountIDs(ctx, followingIDs, req.Limit, offset)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -643,11 +682,7 @@ func (fs *FeedService) getFollowingFeed(ctx context.Context, req FeedRequest) (*
 		return nil, err
 	}
 
-	return &FeedResponse{
-		Items:   items,
-		HasMore: len(items) == req.Limit,
-		Next:    req.Cursor + int64(req.Limit),
-	}, nil
+	return pageResponse(items, len(items) == req.Limit, req, offset), nil
 }
 
 func (fs *FeedService) getTagFeed(ctx context.Context, req FeedRequest) (*FeedResponse, error) {
@@ -865,6 +900,7 @@ func (fs *FeedService) buildFeedItems(ctx context.Context, videos []*video.Video
 	}
 
 	likedMap := make(map[uint]bool)
+	followingMap := make(map[uint]bool)
 	if accountID > 0 {
 		videoIDs := make([]uint, 0, len(videos))
 		for _, v := range videos {
@@ -874,6 +910,15 @@ func (fs *FeedService) buildFeedItems(ctx context.Context, videos []*video.Video
 		if err != nil {
 			logger.Warn("FeedService", "failed to find liked videos: %v", err)
 			likedMap = map[uint]bool{}
+		}
+
+		// 是否关注也是按作者批量查一次，省掉前端逐个作者再问一遍
+		if fs.socialRepo != nil {
+			followingMap, err = fs.socialRepo.FilterFollowing(ctx, accountID, accountIDs)
+			if err != nil {
+				logger.Warn("FeedService", "failed to find following: %v", err)
+				followingMap = map[uint]bool{}
+			}
 		}
 	}
 
@@ -886,7 +931,7 @@ func (fs *FeedService) buildFeedItems(ctx context.Context, videos []*video.Video
 
 		isLiked := likedMap[v.ID]
 
-		items = append(items, FeedItem{
+		item := FeedItem{
 			VideoID:      v.ID,
 			AccountID:    v.AccountID,
 			Username:     acc.Username,
@@ -902,7 +947,12 @@ func (fs *FeedService) buildFeedItems(ctx context.Context, videos []*video.Video
 			CommentCount: v.CommentCount,
 			CreatedAt:    v.CreatedAt,
 			IsLiked:      isLiked,
-		})
+		}
+		if accountID > 0 {
+			isFollowing := followingMap[v.AccountID]
+			item.IsFollowing = &isFollowing
+		}
+		items = append(items, item)
 	}
 
 	fs.applyQualityFactors(ctx, items)

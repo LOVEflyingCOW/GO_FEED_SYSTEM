@@ -26,10 +26,9 @@ func (h *SearchHandler) RecordSearch(c *gin.Context) {
 	}
 
 	var req struct {
-		Keyword string `json:"keyword"`
+		Keyword string `json:"keyword" binding:"required,max=100"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 

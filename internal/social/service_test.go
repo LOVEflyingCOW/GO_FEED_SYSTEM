@@ -346,3 +346,8 @@ func TestSearchFriends_EmptyFollowing(t *testing.T) {
 	assert.NotNil(t, resp)
 	assert.Len(t, resp, 0)
 }
+
+// 批量关注状态在 social 包的测试里用不到，给出空实现以满足接口。
+func (m *mockSocialRepo) FilterFollowing(ctx context.Context, accountID uint, targetIDs []uint) (map[uint]bool, error) {
+	return map[uint]bool{}, nil
+}

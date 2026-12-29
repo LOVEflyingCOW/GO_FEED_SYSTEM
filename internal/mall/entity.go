@@ -56,26 +56,26 @@ type OrderItem struct {
 
 // CreateProductRequest 上架商品请求
 type CreateProductRequest struct {
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Price       int64  `json:"price"`
-	Stock       int64  `json:"stock"`
+	Title       string `json:"title" binding:"required,max=200"`
+	Description string `json:"description" binding:"max=2000"`
+	Price       int64  `json:"price" binding:"gte=0"`
+	Stock       int64  `json:"stock" binding:"gte=0"`
 }
 
 // UpdateProductRequest 编辑商品请求
 type UpdateProductRequest struct {
-	Title       *string `json:"title"`
-	Description *string `json:"description"`
-	Price       *int64  `json:"price"`
-	Stock       *int64  `json:"stock"`
-	Status      *string `json:"status"`
+	Title       *string `json:"title" binding:"omitempty,min=1,max=200"`
+	Description *string `json:"description" binding:"omitempty,max=2000"`
+	Price       *int64  `json:"price" binding:"omitempty,gte=0"`
+	Stock       *int64  `json:"stock" binding:"omitempty,gte=0"`
+	Status      *string `json:"status" binding:"omitempty,oneof=on_sale off_sale"`
 }
 
 // CreateOrderRequest 下单请求（幂等键防重复提交）
 type CreateOrderRequest struct {
-	ProductID      uint   `json:"product_id"`
-	Quantity       int64  `json:"quantity"`
-	IdempotencyKey string `json:"idempotency_key"`
+	ProductID      uint   `json:"product_id" binding:"required"`
+	Quantity       int64  `json:"quantity" binding:"required,gt=0"`
+	IdempotencyKey string `json:"idempotency_key" binding:"required,max=64"`
 }
 
 // OrderResponse 订单返回

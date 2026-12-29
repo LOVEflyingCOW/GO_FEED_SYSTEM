@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"feedsystem_video_go/internal/apierror"
+	"feedsystem_video_go/internal/middleware"
 	"feedsystem_video_go/internal/video"
 	"feedsystem_video_go/internal/videoai/vectorindex"
 
@@ -45,9 +45,8 @@ func (h *Handler) SetPublicVideoLookup(lookup PublicVideoLookup) {
 
 // AnalyzeVideo 手动重跑单个视频的 AI 分析。
 func (h *Handler) AnalyzeVideo(c *gin.Context) {
-	videoID, err := strconv.ParseUint(c.Param("video_id"), 10, 64)
-	if err != nil || videoID == 0 {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	videoID, ok := middleware.IDParam(c, "video_id")
+	if !ok {
 		return
 	}
 	if h.submitter == nil {
@@ -55,25 +54,24 @@ func (h *Handler) AnalyzeVideo(c *gin.Context) {
 		return
 	}
 
-	if err := h.submitter.Submit(c.Request.Context(), uint(videoID)); err != nil {
+	if err := h.submitter.Submit(c.Request.Context(), videoID); err != nil {
 		apierror.AbortWithError(c, err)
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{
-		"video_id": uint(videoID),
+		"video_id": videoID,
 		"status":   "submitted",
 	})
 }
 
 // GetVideoMeta 查询某个视频的 AI 分析结果。
 func (h *Handler) GetVideoMeta(c *gin.Context) {
-	videoID, err := strconv.ParseUint(c.Param("video_id"), 10, 64)
-	if err != nil || videoID == 0 {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	videoID, ok := middleware.IDParam(c, "video_id")
+	if !ok {
 		return
 	}
 
-	meta, err := h.repo.FindByVideoID(c.Request.Context(), uint(videoID))
+	meta, err := h.repo.FindByVideoID(c.Request.Context(), videoID)
 	if err != nil {
 		// 没有分析结果等价于该视频暂无 AI 元数据，按 404 语义返回
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -89,14 +87,13 @@ func (h *Handler) GetVideoMeta(c *gin.Context) {
 // SimilarVideos 返回与指定视频语义相近的视频。
 // 索引未启用、视频没有向量或检索失败时都返回空列表，避免影响主流程。
 func (h *Handler) SimilarVideos(c *gin.Context) {
-	videoID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil || videoID == 0 {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	videoID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
 	ctx := c.Request.Context()
-	meta, err := h.repo.FindByVideoID(ctx, uint(videoID))
+	meta, err := h.repo.FindByVideoID(ctx, videoID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			apierror.AbortWithError(c, apierror.ErrVideoNotFound)
@@ -106,7 +103,7 @@ func (h *Handler) SimilarVideos(c *gin.Context) {
 		return
 	}
 
-	empty := gin.H{"video_id": uint(videoID), "items": []gin.H{}}
+	empty := gin.H{"video_id": videoID, "items": []gin.H{}}
 	if h.vectors == nil || meta.Embedding == "" {
 		c.JSON(http.StatusOK, empty)
 		return
@@ -171,7 +168,7 @@ func (h *Handler) SimilarVideos(c *gin.Context) {
 		})
 	}
 
-	c.JSON(http.StatusOK, gin.H{"video_id": uint(videoID), "items": items})
+	c.JSON(http.StatusOK, gin.H{"video_id": videoID, "items": items})
 }
 
 // filterPublic 只保留仍对公众可见的视频；查询失败时返回空，避免泄露私密内容。

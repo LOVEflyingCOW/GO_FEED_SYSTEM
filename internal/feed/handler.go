@@ -52,13 +52,36 @@ func parseTime(raw string) *time.Time {
 	return nil
 }
 
-// parseCursor 解析翻页游标：它表示已经翻过的条数，负数或非法输入都从 0 开始。
+// parseCursor 解析旧的偏移量游标：它表示已经翻过的条数，负数或非法输入都从 0 开始。
 func parseCursor(raw string) int64 {
 	cursor, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 	if err != nil || cursor < 0 {
 		return 0
 	}
 	return cursor
+}
+
+// applyCursor 解析 cursor 参数并写进 req。带 v1_ 前缀的是键集游标（推荐），纯数字是旧的偏移量（兼容老客户端）。
+// 只有“最新”和“关注”两个流支持键集翻页；其他流收到键集游标、或游标本身损坏时，以 400 结束请求并返回 false。
+func applyCursor(c *gin.Context, req *FeedRequest) bool {
+	raw := strings.TrimSpace(c.Query("cursor"))
+	if !strings.HasPrefix(raw, cursorPrefix) {
+		req.Cursor = parseCursor(raw)
+		return true
+	}
+
+	point, ok := decodeCursor(raw)
+	if !ok {
+		apierror.AbortWithError(c, apierror.Validation("cursor is invalid"))
+		return false
+	}
+	if req.Type != "latest" && req.Type != "following" {
+		apierror.AbortWithError(c, apierror.Validation("cursor must be a numeric offset for this feed type"))
+		return false
+	}
+	req.Keyset = true
+	req.Before = point
+	return true
 }
 
 type FeedHandler struct {
@@ -70,25 +93,18 @@ func NewFeedHandler(feedService *FeedService) *FeedHandler {
 }
 
 func (h *FeedHandler) GetFeed(c *gin.Context) {
-	cursor := parseCursor(c.DefaultQuery("cursor", "0"))
-	limitStr := c.DefaultQuery("limit", "20")
-	feedType := c.DefaultQuery("type", "latest")
-	tag := c.Query("tag")
-
-	limit, _ := strconv.Atoi(limitStr)
-
-	accountID, _ := middleware.GetAccountID(c)
-
 	req := FeedRequest{
-		AccountID:       accountID,
-		Cursor:          cursor,
-		Limit:           limit,
-		Type:            feedType,
-		Tag:             tag,
+		Limit:           middleware.IntQuery(c, "limit", 20),
+		Type:            c.DefaultQuery("type", "latest"),
+		Tag:             c.Query("tag"),
 		FilterAuthorID:  parseUint(c.Query("author_id")),
 		FilterTags:      splitTags(c.Query("tags")),
 		PublishedAfter:  parseTime(c.Query("published_after")),
 		PublishedBefore: parseTime(c.Query("published_before")),
+	}
+	req.AccountID, _ = middleware.GetAccountID(c)
+	if !applyCursor(c, &req) {
+		return
 	}
 
 	resp, err := h.feedService.GetFeed(c.Request.Context(), req)
@@ -101,18 +117,13 @@ func (h *FeedHandler) GetFeed(c *gin.Context) {
 }
 
 func (h *FeedHandler) GetHotFeed(c *gin.Context) {
-	limitStr := c.DefaultQuery("limit", "20")
-	limit, _ := strconv.Atoi(limitStr)
-
 	accountID, _ := middleware.GetAccountID(c)
 
-	req := FeedRequest{
+	resp, err := h.feedService.GetFeed(c.Request.Context(), FeedRequest{
 		AccountID: accountID,
-		Limit:     limit,
+		Limit:     middleware.IntQuery(c, "limit", 20),
 		Type:      "hot",
-	}
-
-	resp, err := h.feedService.GetFeed(c.Request.Context(), req)
+	})
 	if err != nil {
 		apierror.AbortWithError(c, err)
 		return
@@ -122,11 +133,6 @@ func (h *FeedHandler) GetHotFeed(c *gin.Context) {
 }
 
 func (h *FeedHandler) GetFollowingFeed(c *gin.Context) {
-	cursor := parseCursor(c.DefaultQuery("cursor", "0"))
-	limitStr := c.DefaultQuery("limit", "20")
-
-	limit, _ := strconv.Atoi(limitStr)
-
 	accountID, err := middleware.GetAccountID(c)
 	if err != nil {
 		apierror.AbortWithError(c, err)
@@ -135,9 +141,11 @@ func (h *FeedHandler) GetFollowingFeed(c *gin.Context) {
 
 	req := FeedRequest{
 		AccountID: accountID,
-		Cursor:    cursor,
-		Limit:     limit,
+		Limit:     middleware.IntQuery(c, "limit", 20),
 		Type:      "following",
+	}
+	if !applyCursor(c, &req) {
+		return
 	}
 
 	resp, err := h.feedService.GetFeed(c.Request.Context(), req)
@@ -150,25 +158,20 @@ func (h *FeedHandler) GetFollowingFeed(c *gin.Context) {
 }
 
 func (h *FeedHandler) GetTagFeed(c *gin.Context) {
-	tag := c.Param("tag")
+	tag := strings.TrimSpace(c.Param("tag"))
 	if tag == "" {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+		apierror.AbortWithError(c, apierror.Validation("tag is required"))
 		return
 	}
 
-	cursor := parseCursor(c.DefaultQuery("cursor", "0"))
-	limitStr := c.DefaultQuery("limit", "20")
-
-	limit, _ := strconv.Atoi(limitStr)
-
-	accountID, _ := middleware.GetAccountID(c)
-
 	req := FeedRequest{
-		AccountID: accountID,
-		Cursor:    cursor,
-		Limit:     limit,
-		Type:      "tag",
-		Tag:       tag,
+		Limit: middleware.IntQuery(c, "limit", 20),
+		Type:  "tag",
+		Tag:   tag,
+	}
+	req.AccountID, _ = middleware.GetAccountID(c)
+	if !applyCursor(c, &req) {
+		return
 	}
 
 	resp, err := h.feedService.GetFeed(c.Request.Context(), req)
@@ -181,25 +184,20 @@ func (h *FeedHandler) GetTagFeed(c *gin.Context) {
 }
 
 func (h *FeedHandler) SearchFeed(c *gin.Context) {
-	keyword := c.Query("keyword")
+	keyword := strings.TrimSpace(c.Query("keyword"))
 	if keyword == "" {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+		apierror.AbortWithError(c, apierror.Validation("keyword is required"))
 		return
 	}
 
-	cursor := parseCursor(c.DefaultQuery("cursor", "0"))
-	limitStr := c.DefaultQuery("limit", "20")
-
-	limit, _ := strconv.Atoi(limitStr)
-
-	accountID, _ := middleware.GetAccountID(c)
-
 	req := FeedRequest{
-		AccountID: accountID,
-		Cursor:    cursor,
-		Limit:     limit,
-		Type:      "search",
-		Tag:       keyword,
+		Limit: middleware.IntQuery(c, "limit", 20),
+		Type:  "search",
+		Tag:   keyword,
+	}
+	req.AccountID, _ = middleware.GetAccountID(c)
+	if !applyCursor(c, &req) {
+		return
 	}
 
 	resp, err := h.feedService.GetFeed(c.Request.Context(), req)

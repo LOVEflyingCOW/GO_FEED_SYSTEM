@@ -2,7 +2,6 @@ package social
 
 import (
 	"net/http"
-	"strconv"
 
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/middleware"
@@ -25,10 +24,8 @@ func (h *SocialHandler) Follow(c *gin.Context) {
 		return
 	}
 
-	targetIDStr := c.Param("target_id")
-	targetID, err := strconv.ParseUint(targetIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	targetID, ok := middleware.IDParam(c, "target_id")
+	if !ok {
 		return
 	}
 
@@ -48,10 +45,8 @@ func (h *SocialHandler) Unfollow(c *gin.Context) {
 		return
 	}
 
-	targetIDStr := c.Param("target_id")
-	targetID, err := strconv.ParseUint(targetIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	targetID, ok := middleware.IDParam(c, "target_id")
+	if !ok {
 		return
 	}
 
@@ -65,18 +60,12 @@ func (h *SocialHandler) Unfollow(c *gin.Context) {
 }
 
 func (h *SocialHandler) GetFollowers(c *gin.Context) {
-	targetIDStr := c.Param("target_id")
-	targetID, err := strconv.ParseUint(targetIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	targetID, ok := middleware.IDParam(c, "target_id")
+	if !ok {
 		return
 	}
 
-	pageStr := c.DefaultQuery("page", "1")
-	limitStr := c.DefaultQuery("limit", "20")
-
-	page, _ := strconv.Atoi(pageStr)
-	limit, _ := strconv.Atoi(limitStr)
+	page, limit := middleware.PageParams(c, 20, 100)
 
 	followers, total, err := h.socialService.GetFollowers(c.Request.Context(), uint(targetID), page, limit)
 	if err != nil {
@@ -91,18 +80,12 @@ func (h *SocialHandler) GetFollowers(c *gin.Context) {
 }
 
 func (h *SocialHandler) GetFollowing(c *gin.Context) {
-	accountIDStr := c.Param("account_id")
-	accountID, err := strconv.ParseUint(accountIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	accountID, ok := middleware.IDParam(c, "account_id")
+	if !ok {
 		return
 	}
 
-	pageStr := c.DefaultQuery("page", "1")
-	limitStr := c.DefaultQuery("limit", "20")
-
-	page, _ := strconv.Atoi(pageStr)
-	limit, _ := strconv.Atoi(limitStr)
+	page, limit := middleware.PageParams(c, 20, 100)
 
 	following, total, err := h.socialService.GetFollowing(c.Request.Context(), uint(accountID), page, limit)
 	if err != nil {
@@ -117,10 +100,8 @@ func (h *SocialHandler) GetFollowing(c *gin.Context) {
 }
 
 func (h *SocialHandler) GetProfile(c *gin.Context) {
-	accountIDStr := c.Param("account_id")
-	accountID, err := strconv.ParseUint(accountIDStr, 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrInvalidID)
+	accountID, ok := middleware.IDParam(c, "account_id")
+	if !ok {
 		return
 	}
 
@@ -143,11 +124,7 @@ func (h *SocialHandler) SearchFriends(c *gin.Context) {
 	}
 
 	keyword := c.Query("keyword")
-	limitStr := c.DefaultQuery("limit", "10")
-	limit, err := strconv.Atoi(limitStr)
-	if err != nil {
-		limit = 10
-	}
+	limit := middleware.IntQuery(c, "limit", 10)
 
 	accounts, err := h.socialService.SearchFriends(c.Request.Context(), accountID, keyword, limit)
 	if err != nil {

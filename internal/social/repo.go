@@ -17,6 +17,8 @@ type SocialRepo interface {
 	CountFollowers(ctx context.Context, targetID uint) (int64, error)
 	CountFollowing(ctx context.Context, accountID uint) (int64, error)
 	GetFollowingIDs(ctx context.Context, accountID uint) ([]uint, error)
+	// FilterFollowing 返回 targetIDs 里被 accountID 关注的那些，一次查询，避免逐个 IsFollowing。
+	FilterFollowing(ctx context.Context, accountID uint, targetIDs []uint) (map[uint]bool, error)
 }
 
 type SocialRepository struct {
@@ -127,4 +129,23 @@ func (sr *SocialRepository) GetFollowingIDs(ctx context.Context, accountID uint)
 		ids = append(ids, f.TargetID)
 	}
 	return ids, nil
+}
+
+// FilterFollowing 返回 targetIDs 中已被 accountID 关注的用户 ID 集合。
+func (sr *SocialRepository) FilterFollowing(ctx context.Context, accountID uint, targetIDs []uint) (map[uint]bool, error) {
+	following := make(map[uint]bool)
+	if accountID == 0 || len(targetIDs) == 0 {
+		return following, nil
+	}
+
+	var ids []uint
+	if err := sr.db.WithContext(ctx).Model(&Follow{}).
+		Where("account_id = ? AND target_id IN ?", accountID, targetIDs).
+		Pluck("target_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		following[id] = true
+	}
+	return following, nil
 }

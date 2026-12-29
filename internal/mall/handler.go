@@ -2,7 +2,6 @@ package mall
 
 import (
 	"net/http"
-	"strconv"
 	"time"
 
 	"feedsystem_video_go/internal/apierror"
@@ -29,8 +28,7 @@ func (h *Handler) CreateProduct(c *gin.Context) {
 	}
 
 	var req CreateProductRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 
@@ -49,15 +47,13 @@ func (h *Handler) UpdateProduct(c *gin.Context) {
 		return
 	}
 
-	productID, err := parseID(c, "product_id")
-	if err != nil {
-		apierror.AbortWithError(c, err)
+	productID, ok := middleware.IDParam(c, "product_id")
+	if !ok {
 		return
 	}
 
 	var req UpdateProductRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 
@@ -70,9 +66,8 @@ func (h *Handler) UpdateProduct(c *gin.Context) {
 }
 
 func (h *Handler) GetProduct(c *gin.Context) {
-	productID, err := parseID(c, "product_id")
-	if err != nil {
-		apierror.AbortWithError(c, err)
+	productID, ok := middleware.IDParam(c, "product_id")
+	if !ok {
 		return
 	}
 
@@ -85,7 +80,7 @@ func (h *Handler) GetProduct(c *gin.Context) {
 }
 
 func (h *Handler) ListOnSale(c *gin.Context) {
-	page, limit := parsePage(c)
+	page, limit := middleware.PageParams(c, 20, 100)
 	keyword := c.Query("keyword")
 
 	resp, err := h.service.ListOnSale(c.Request.Context(), page, limit, keyword)
@@ -103,7 +98,7 @@ func (h *Handler) ListMyProducts(c *gin.Context) {
 		return
 	}
 
-	page, limit := parsePage(c)
+	page, limit := middleware.PageParams(c, 20, 100)
 	resp, err := h.service.ListMyProducts(c.Request.Context(), accountID, page, limit)
 	if err != nil {
 		apierror.AbortWithError(c, err)
@@ -122,8 +117,7 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 	}
 
 	var req CreateOrderRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 
@@ -142,9 +136,8 @@ func (h *Handler) PayOrder(c *gin.Context) {
 		return
 	}
 
-	orderID, err := parseID(c, "order_id")
-	if err != nil {
-		apierror.AbortWithError(c, err)
+	orderID, ok := middleware.IDParam(c, "order_id")
+	if !ok {
 		return
 	}
 
@@ -163,9 +156,8 @@ func (h *Handler) CancelOrder(c *gin.Context) {
 		return
 	}
 
-	orderID, err := parseID(c, "order_id")
-	if err != nil {
-		apierror.AbortWithError(c, err)
+	orderID, ok := middleware.IDParam(c, "order_id")
+	if !ok {
 		return
 	}
 
@@ -184,9 +176,8 @@ func (h *Handler) GetOrder(c *gin.Context) {
 		return
 	}
 
-	orderID, err := parseID(c, "order_id")
-	if err != nil {
-		apierror.AbortWithError(c, err)
+	orderID, ok := middleware.IDParam(c, "order_id")
+	if !ok {
 		return
 	}
 
@@ -205,7 +196,7 @@ func (h *Handler) ListBuyerOrders(c *gin.Context) {
 		return
 	}
 
-	page, limit := parsePage(c)
+	page, limit := middleware.PageParams(c, 20, 100)
 	orders, total, err := h.service.ListBuyerOrders(c.Request.Context(), accountID, page, limit)
 	if err != nil {
 		apierror.AbortWithError(c, err)
@@ -221,7 +212,7 @@ func (h *Handler) ListSellerOrders(c *gin.Context) {
 		return
 	}
 
-	page, limit := parsePage(c)
+	page, limit := middleware.PageParams(c, 20, 100)
 	orders, total, err := h.service.ListSellerOrders(c.Request.Context(), accountID, page, limit)
 	if err != nil {
 		apierror.AbortWithError(c, err)
@@ -242,17 +233,3 @@ func (h *Handler) TimeoutClose(c *gin.Context) {
 }
 
 // ---------- 工具 ----------
-
-func parseID(c *gin.Context, name string) (uint, error) {
-	v, err := strconv.ParseUint(c.Param(name), 10, 64)
-	if err != nil {
-		return 0, apierror.ErrInvalidID
-	}
-	return uint(v), nil
-}
-
-func parsePage(c *gin.Context) (int, int) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	return page, limit
-}

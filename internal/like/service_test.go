@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/video"
@@ -346,4 +347,13 @@ func TestListLikes_Pagination(t *testing.T) {
 	resp, err := svc.ListLikes(context.Background(), 1, 0, 2)
 	assert.NoError(t, err)
 	assert.NotNil(t, resp)
+}
+
+// 键集翻页方法在点赞模块的测试里用不到，给出空实现以满足接口。
+func (m *mockVideoRepo) FindLatestBefore(ctx context.Context, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*video.Video, error) {
+	return nil, nil
+}
+
+func (m *mockVideoRepo) FindByAccountIDsBefore(ctx context.Context, accountIDs []uint, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*video.Video, error) {
+	return nil, nil
 }

@@ -109,7 +109,9 @@ func (m *mockVideoRepo) IncreaseLikeCount(ctx context.Context, videoID uint) err
 func (m *mockVideoRepo) DecreaseLikeCount(ctx context.Context, videoID uint) error    { return nil }
 func (m *mockVideoRepo) IncreaseCommentCount(ctx context.Context, videoID uint) error { return nil }
 func (m *mockVideoRepo) DecreaseCommentCount(ctx context.Context, videoID uint) error { return nil }
-func (m *mockVideoRepo) FindLatest(ctx context.Context, limit, offset int) ([]*Video, error)  { return nil, nil }
+func (m *mockVideoRepo) FindLatest(ctx context.Context, limit, offset int) ([]*Video, error) {
+	return nil, nil
+}
 func (m *mockVideoRepo) FindByAccountIDs(ctx context.Context, accountIDs []uint, limit, offset int) ([]*Video, error) {
 	return nil, nil
 }
@@ -259,7 +261,7 @@ func TestGetVideo_Success(t *testing.T) {
 	assert.Equal(t, "testuser", resp.Username)
 	assert.Equal(t, "http://test.com/videos/1.mp4", resp.VideoURL)
 	assert.Equal(t, "http://test.com/covers/1.jpg", resp.CoverURL)
-	assert.Equal(t, int64(11), resp.ViewCount)
+	assert.Equal(t, int64(10), resp.ViewCount, "reading a video no longer counts as a view")
 	assert.Equal(t, int64(5), resp.LikeCount)
 	assert.Equal(t, 60, resp.Duration)
 }
@@ -398,19 +400,82 @@ func TestDeleteVideo_NotFound(t *testing.T) {
 
 // ========== ReportView 测试 ==========
 
-func TestReportView_IncreasesCount(t *testing.T) {
+// 同一观众在去重窗口内的重复播放只计一次；换一个观众会再计一次。
+func TestReportView_DedupesPerViewer(t *testing.T) {
 	videoRepo := newMockVideoRepo()
 	accountRepo := newMockAccountRepoForVideo()
 	service := NewVideoService(videoRepo, accountRepo, nil, "http://test.com", nil)
+	videoRepo.CreateVideo(context.Background(), &Video{ID: 42, AccountID: 1, Title: "clip"})
 
-	err := service.ReportView(context.Background(), 42)
+	counted, err := service.ReportView(context.Background(), 42, 7, "10.0.0.1")
 	assert.NoError(t, err)
+	assert.True(t, counted)
 	assert.Equal(t, 1, videoRepo.viewIncs[42])
 
-	// 再次上报
-	err = service.ReportView(context.Background(), 42)
+	// 同一个登录用户再次上报：不计数
+	counted, err = service.ReportView(context.Background(), 42, 7, "10.0.0.9")
 	assert.NoError(t, err)
+	assert.False(t, counted)
+	assert.Equal(t, 1, videoRepo.viewIncs[42])
+
+	// 换一个观众：计数
+	counted, err = service.ReportView(context.Background(), 42, 8, "10.0.0.1")
+	assert.NoError(t, err)
+	assert.True(t, counted)
 	assert.Equal(t, 2, videoRepo.viewIncs[42])
+
+	// 匿名观众按来源 IP 区分
+	counted, _ = service.ReportView(context.Background(), 42, 0, "10.0.0.1")
+	assert.True(t, counted)
+	counted, _ = service.ReportView(context.Background(), 42, 0, "10.0.0.1")
+	assert.False(t, counted)
+	assert.Equal(t, 3, videoRepo.viewIncs[42])
+}
+
+func TestReportView_UnknownVideo(t *testing.T) {
+	service := NewVideoService(newMockVideoRepo(), newMockAccountRepoForVideo(), nil, "http://test.com", nil)
+
+	counted, err := service.ReportView(context.Background(), 999, 7, "10.0.0.1")
+	assert.ErrorIs(t, err, apierror.ErrVideoNotFound)
+	assert.False(t, counted)
+}
+
+// 读取详情不改变播放数。
+func TestGetVideo_DoesNotInflateViewCount(t *testing.T) {
+	videoRepo := newMockVideoRepo()
+	accountRepo := newMockAccountRepoForVideo()
+	service := NewVideoService(videoRepo, accountRepo, nil, "http://test.com", nil)
+	accountRepo.CreateAccount(context.Background(), &account.Account{ID: 1, Username: "owner"})
+	videoRepo.CreateVideo(context.Background(), &Video{ID: 42, AccountID: 1, Title: "clip", ViewCount: 5})
+
+	for i := 0; i < 3; i++ {
+		resp, err := service.GetVideo(context.Background(), 42, 0)
+		assert.NoError(t, err)
+		assert.Equal(t, int64(5), resp.ViewCount)
+	}
+	assert.Equal(t, 0, videoRepo.viewIncs[42])
+}
+
+// 窗口过期后同一个观众会再次计数；条目数有上限，不会无限增长。
+func TestMemoryViewDeduper(t *testing.T) {
+	now := time.Now()
+	d := newMemoryViewDeduper()
+	d.now = func() time.Time { return now }
+	d.maxSize = 3
+
+	first, _ := d.FirstSeen(context.Background(), "k", time.Minute)
+	again, _ := d.FirstSeen(context.Background(), "k", time.Minute)
+	assert.True(t, first)
+	assert.False(t, again)
+
+	now = now.Add(2 * time.Minute)
+	afterWindow, _ := d.FirstSeen(context.Background(), "k", time.Minute)
+	assert.True(t, afterWindow)
+
+	for _, key := range []string{"a", "b", "c", "d", "e"} {
+		_, _ = d.FirstSeen(context.Background(), key, time.Minute)
+	}
+	assert.LessOrEqual(t, len(d.expire), 3)
 }
 
 // ========== 响应结构构造测试 ==========
@@ -629,4 +694,13 @@ func TestUpdateVisibility_SyncsTimelineAndIndex(t *testing.T) {
 	assert.Equal(t, VisibilityPublic, indexer.indexed[0].Visibility)
 	// 转公开不触发删除（remover.deleted 保持第一次的值）
 	assert.Equal(t, []uint{100}, remover.deleted)
+}
+
+// 键集翻页和作者统计在视频模块的测试里由 sqlite 集成测试覆盖，这里给出空实现以满足接口。
+func (m *mockVideoRepo) FindLatestBefore(ctx context.Context, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*Video, error) {
+	return nil, nil
+}
+
+func (m *mockVideoRepo) FindByAccountIDsBefore(ctx context.Context, accountIDs []uint, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*Video, error) {
+	return nil, nil
 }

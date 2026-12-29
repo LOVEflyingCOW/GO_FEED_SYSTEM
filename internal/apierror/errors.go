@@ -1,8 +1,14 @@
+// Package apierror 定义全部对外可见的业务错误。
+//
+// 每个错误带一个稳定的错误码（Code）。错误码是对外契约：前端按 code 分支，文案可以调整；
+// HTTP 状态码由错误码决定，只在本包映射一次。
 package apierror
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"feedsystem_video_go/internal/pkg/logger"
 
@@ -10,166 +16,358 @@ import (
 	"gorm.io/gorm"
 )
 
+// 错误码
+const (
+	CodeUnauthorized        = "UNAUTHORIZED"
+	CodeValidation          = "VALIDATION_ERROR"
+	CodeUsernameTaken       = "USERNAME_TAKEN"
+	CodeInvalidPassword     = "INVALID_PASSWORD"
+	CodeInvalidToken        = "INVALID_TOKEN"
+	CodeRefreshTokenExpired = "REFRESH_TOKEN_EXPIRED"
+	CodeAuthHeaderMissing   = "AUTHORIZATION_HEADER_MISSING"
+	CodeAuthHeaderInvalid   = "INVALID_AUTHORIZATION_FORMAT"
+	CodeInvalidID           = "INVALID_ID"
+	CodeAccountNotFound     = "ACCOUNT_NOT_FOUND"
+	CodeAdminRequired       = "ADMIN_REQUIRED"
+	CodeInternal            = "INTERNAL_SERVER_ERROR"
+	CodeSystemBusy          = "SYSTEM_BUSY"
+	CodeAccessDenied        = "ACCESS_DENIED"
+	CodeInvalidCredentials  = "INVALID_CREDENTIALS"
+	CodePasswordTooShort    = "PASSWORD_TOO_SHORT"
+	CodePasswordTooLong     = "PASSWORD_TOO_LONG"
+	CodeUsernameRequired    = "USERNAME_REQUIRED"
+	CodeUsernameInvalid     = "USERNAME_INVALID"
+	CodeNoFieldsToUpdate    = "NO_FIELDS_TO_UPDATE"
+	CodeContentTooLong      = "CONTENT_TOO_LONG"
+	CodeTooManyAttempts     = "TOO_MANY_ATTEMPTS"
+
+	CodeCannotFollowSelf      = "CANNOT_FOLLOW_SELF"
+	CodeTargetAccountNotFound = "TARGET_ACCOUNT_NOT_FOUND"
+	CodeNotFollowing          = "NOT_FOLLOWING"
+	CodeCannotMessageSelf     = "CANNOT_MESSAGE_SELF"
+	CodeReceiverNotFound      = "RECEIVER_NOT_FOUND"
+	CodeReplyVideoMismatch    = "REPLY_VIDEO_MISMATCH"
+
+	CodeVideoNotFound     = "VIDEO_NOT_FOUND"
+	CodeVideoUploadFailed = "VIDEO_UPLOAD_FAILED"
+	CodeTitleRequired     = "TITLE_REQUIRED"
+	CodeVideoFileRequired = "VIDEO_FILE_REQUIRED"
+
+	CodeCommentNotFound = "COMMENT_NOT_FOUND"
+	CodeContentRequired = "CONTENT_REQUIRED"
+	CodeReplyToNotFound = "REPLY_TO_NOT_FOUND"
+
+	CodeLikeNotFound = "LIKE_NOT_FOUND"
+
+	CodeProductNotFound        = "PRODUCT_NOT_FOUND"
+	CodeOrderNotFound          = "ORDER_NOT_FOUND"
+	CodeInsufficientStock      = "INSUFFICIENT_STOCK"
+	CodeInvalidOrderTransition = "INVALID_ORDER_TRANSITION"
+	CodeCannotBuyOwnProduct    = "CANNOT_BUY_OWN_PRODUCT"
+	CodeOrderAccessDenied      = "ORDER_ACCESS_DENIED"
+
+	CodeGameNotFound       = "GAME_NOT_FOUND"
+	CodeGameTitleRequired  = "GAME_TITLE_REQUIRED"
+	CodeGameFileRequired   = "GAME_FILE_REQUIRED"
+	CodeGamePackageInvalid = "INVALID_GAME_PACKAGE"
+
+	CodeInvalidFileType = "UNSUPPORTED_FILE_TYPE"
+	CodeFileTooLarge    = "FILE_TOO_LARGE"
+
+	CodeInvalidTargetType   = "INVALID_REPORT_TARGET_TYPE"
+	CodeReasonRequired      = "REPORT_REASON_REQUIRED"
+	CodeDuplicateReport     = "DUPLICATE_REPORT"
+	CodeReportNotFound      = "REPORT_NOT_FOUND"
+	CodeInvalidReviewAction = "INVALID_REVIEW_ACTION"
+
+	CodeRecordNotFound = "NOT_FOUND"
+)
+
+// Error 是带错误码的业务错误。
+type Error struct {
+	Code    string
+	Message string
+	// specific 表示这是某个通用错误带具体原因的实例，例如 Validation("密码太短")。
+	specific bool
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// Is 判断两个业务错误是否等价：
+// 同码的通用错误互相等价（errors.Is(ErrInvalidFileType, ErrInvalidFileType)）；
+// 带具体原因的实例只与自身等价，避免“通用校验错误”被当成某一条具体原因。
+func (e *Error) Is(target error) bool {
+	var t *Error
+	if !errors.As(target, &t) {
+		return false
+	}
+	if t.specific {
+		return e == t
+	}
+	return e.Code == t.Code
+}
+
+func newErr(code, message string) *Error {
+	return &Error{Code: code, Message: message}
+}
+
+// Validation 返回带具体原因的校验错误；errors.Is(err, ErrValidation) 为 true。
+func Validation(reason string) error {
+	return &Error{Code: CodeValidation, Message: reason, specific: true}
+}
+
+// Wrap 用业务错误包装底层原因，保留 %w 链：errors.Is 和 CodeOf 都能穿过包装找到业务错误。
+func Wrap(biz error, cause error) error {
+	return fmt.Errorf("%w: %w", biz, cause)
+}
+
 // 通用错误定义
 var (
-	ErrUnauthorized               = errors.New("unauthorized")
-	ErrValidation                 = errors.New("validation error")
-	ErrUsernameTaken              = errors.New("username already exists")
-	ErrInvalidPassword            = errors.New("invalid password")
-	ErrInvalidToken               = errors.New("invalid token")
-	ErrRefreshTokenExpired        = errors.New("refresh token expired")
-	ErrAuthorizationHeaderMissing = errors.New("authorization header required")
-	ErrInvalidAuthorizationFormat = errors.New("invalid authorization format")
-	ErrInvalidID                  = errors.New("invalid id")
-	ErrAccountNotFound            = errors.New("account not found")
-	ErrAdminRequired              = errors.New("admin privileges required")
-	ErrInternalServer             = errors.New("internal server error")
-	ErrSystemBusy                 = errors.New("system busy, please retry")
-	ErrAccessDenied               = errors.New("access denied")
+	ErrUnauthorized               = newErr(CodeUnauthorized, "unauthorized")
+	ErrValidation                 = newErr(CodeValidation, "validation error")
+	ErrUsernameTaken              = newErr(CodeUsernameTaken, "username already exists")
+	ErrInvalidPassword            = newErr(CodeInvalidPassword, "invalid password")
+	ErrInvalidToken               = newErr(CodeInvalidToken, "invalid token")
+	ErrRefreshTokenExpired        = newErr(CodeRefreshTokenExpired, "refresh token expired")
+	ErrAuthorizationHeaderMissing = newErr(CodeAuthHeaderMissing, "authorization header required")
+	ErrInvalidAuthorizationFormat = newErr(CodeAuthHeaderInvalid, "invalid authorization format")
+	ErrInvalidID                  = newErr(CodeInvalidID, "invalid id")
+	ErrAccountNotFound            = newErr(CodeAccountNotFound, "account not found")
+	ErrAdminRequired              = newErr(CodeAdminRequired, "admin privileges required")
+	ErrInternalServer             = newErr(CodeInternal, "internal server error")
+	ErrSystemBusy                 = newErr(CodeSystemBusy, "system busy, please retry")
+	ErrAccessDenied               = newErr(CodeAccessDenied, "access denied")
 	// 登录失败统一返回这一条，不区分“账号不存在”和“密码错误”，避免被用来枚举用户名
-	ErrInvalidCredentials         = errors.New("invalid username or password")
-	ErrPasswordTooShort           = errors.New("password must be at least 8 characters")
-	ErrPasswordTooLong            = errors.New("password must be at most 72 bytes")
-	ErrUsernameRequired           = errors.New("username is required")
-	ErrUsernameInvalid            = errors.New("username must be 3-32 letters, digits, _ or -")
-	ErrNoFieldsToUpdate           = errors.New("no fields to update")
-	ErrContentTooLong             = errors.New("content is too long")
-	ErrTooManyAttempts            = errors.New("too many attempts, please retry later")
+	ErrInvalidCredentials = newErr(CodeInvalidCredentials, "invalid username or password")
+	ErrPasswordTooShort   = newErr(CodePasswordTooShort, "password must be at least 8 characters")
+	ErrPasswordTooLong    = newErr(CodePasswordTooLong, "password must be at most 72 bytes")
+	ErrUsernameRequired   = newErr(CodeUsernameRequired, "username is required")
+	ErrUsernameInvalid    = newErr(CodeUsernameInvalid, "username must be 3-32 letters, digits, _ or -")
+	ErrNoFieldsToUpdate   = newErr(CodeNoFieldsToUpdate, "no fields to update")
+	ErrContentTooLong     = newErr(CodeContentTooLong, "content is too long")
+	ErrTooManyAttempts    = newErr(CodeTooManyAttempts, "too many attempts, please retry later")
 )
 
 // 社交与私信相关错误
 var (
-	ErrCannotFollowSelf    = errors.New("cannot follow yourself")
-	ErrTargetAccountNotFound = errors.New("target account not found")
-	ErrNotFollowing        = errors.New("not following this account")
-	ErrCannotMessageSelf   = errors.New("cannot send message to yourself")
-	ErrReceiverNotFound    = errors.New("receiver not found")
-	ErrReplyVideoMismatch  = errors.New("reply target belongs to another video")
+	ErrCannotFollowSelf      = newErr(CodeCannotFollowSelf, "cannot follow yourself")
+	ErrTargetAccountNotFound = newErr(CodeTargetAccountNotFound, "target account not found")
+	ErrNotFollowing          = newErr(CodeNotFollowing, "not following this account")
+	ErrCannotMessageSelf     = newErr(CodeCannotMessageSelf, "cannot send message to yourself")
+	ErrReceiverNotFound      = newErr(CodeReceiverNotFound, "receiver not found")
+	ErrReplyVideoMismatch    = newErr(CodeReplyVideoMismatch, "reply target belongs to another video")
 )
 
 // 视频相关错误
 var (
-	ErrVideoNotFound     = errors.New("video not found")
-	ErrVideoUploadFailed = errors.New("video upload failed")
-	ErrTitleRequired     = errors.New("title is required")
-	ErrVideoFileRequired = errors.New("video file is required")
+	ErrVideoNotFound     = newErr(CodeVideoNotFound, "video not found")
+	ErrVideoUploadFailed = newErr(CodeVideoUploadFailed, "video upload failed")
+	ErrTitleRequired     = newErr(CodeTitleRequired, "title is required")
+	ErrVideoFileRequired = newErr(CodeVideoFileRequired, "video file is required")
 )
 
 // 评论相关错误
 var (
-	ErrCommentNotFound = errors.New("comment not found")
-	ErrContentRequired = errors.New("content is required")
-	ErrReplyToNotFound = errors.New("reply_to comment not found")
+	ErrCommentNotFound = newErr(CodeCommentNotFound, "comment not found")
+	ErrContentRequired = newErr(CodeContentRequired, "content is required")
+	ErrReplyToNotFound = newErr(CodeReplyToNotFound, "reply_to comment not found")
 )
 
 // 点赞相关错误
 var (
-	ErrLikeNotFound = errors.New("like not found")
+	ErrLikeNotFound = newErr(CodeLikeNotFound, "like not found")
 )
 
 // 商城相关错误
 var (
-	ErrProductNotFound        = errors.New("product not found")
-	ErrOrderNotFound          = errors.New("order not found")
-	ErrInsufficientStock      = errors.New("insufficient stock")
-	ErrInvalidOrderTransition = errors.New("invalid order state transition")
-	ErrCannotBuyOwnProduct    = errors.New("cannot purchase own product")
-	ErrOrderAccessDenied      = errors.New("order access denied")
+	ErrProductNotFound        = newErr(CodeProductNotFound, "product not found")
+	ErrOrderNotFound          = newErr(CodeOrderNotFound, "order not found")
+	ErrInsufficientStock      = newErr(CodeInsufficientStock, "insufficient stock")
+	ErrInvalidOrderTransition = newErr(CodeInvalidOrderTransition, "invalid order state transition")
+	ErrCannotBuyOwnProduct    = newErr(CodeCannotBuyOwnProduct, "cannot purchase own product")
+	ErrOrderAccessDenied      = newErr(CodeOrderAccessDenied, "order access denied")
 )
 
 // 小游戏相关错误
 var (
-	ErrGameNotFound       = errors.New("game not found")
-	ErrGameTitleRequired  = errors.New("title is required")
-	ErrGameFileRequired   = errors.New("game file is required")
-	ErrGamePackageInvalid = errors.New("invalid game package")
+	ErrGameNotFound       = newErr(CodeGameNotFound, "game not found")
+	ErrGameTitleRequired  = newErr(CodeGameTitleRequired, "title is required")
+	ErrGameFileRequired   = newErr(CodeGameFileRequired, "game file is required")
+	ErrGamePackageInvalid = newErr(CodeGamePackageInvalid, "invalid game package")
 )
 
 // 上传相关错误
 var (
-	ErrInvalidFileType = errors.New("unsupported file type")
-	ErrFileTooLarge    = errors.New("file too large")
+	ErrInvalidFileType = newErr(CodeInvalidFileType, "unsupported file type")
+	ErrFileTooLarge    = newErr(CodeFileTooLarge, "file too large")
 )
 
 // 审核/举报相关错误
 var (
-	ErrInvalidTargetType   = errors.New("invalid report target type")
-	ErrReasonRequired      = errors.New("report reason is required")
-	ErrDuplicateReport     = errors.New("duplicate report already exists")
-	ErrReportNotFound      = errors.New("report not found")
-	ErrInvalidReviewAction = errors.New("invalid review action")
+	ErrInvalidTargetType   = newErr(CodeInvalidTargetType, "invalid report target type")
+	ErrReasonRequired      = newErr(CodeReasonRequired, "report reason is required")
+	ErrDuplicateReport     = newErr(CodeDuplicateReport, "duplicate report already exists")
+	ErrReportNotFound      = newErr(CodeReportNotFound, "report not found")
+	ErrInvalidReviewAction = newErr(CodeInvalidReviewAction, "invalid review action")
 )
 
-// ClassifyHTTPStatus 根据错误类型返回对应的 HTTP 状态码
+// statusByCode 是错误码到 HTTP 状态码的唯一映射。新增错误码时必须在这里登记。
+var statusByCode = map[string]int{
+	CodeUnauthorized:        http.StatusUnauthorized,
+	CodeInvalidToken:        http.StatusUnauthorized,
+	CodeRefreshTokenExpired: http.StatusUnauthorized,
+	CodeAuthHeaderMissing:   http.StatusUnauthorized,
+	CodeAuthHeaderInvalid:   http.StatusUnauthorized,
+	CodeInvalidCredentials:  http.StatusUnauthorized,
+
+	CodeValidation:          http.StatusBadRequest,
+	CodeInvalidPassword:     http.StatusBadRequest,
+	CodePasswordTooShort:    http.StatusBadRequest,
+	CodePasswordTooLong:     http.StatusBadRequest,
+	CodeUsernameRequired:    http.StatusBadRequest,
+	CodeUsernameInvalid:     http.StatusBadRequest,
+	CodeNoFieldsToUpdate:    http.StatusBadRequest,
+	CodeContentTooLong:      http.StatusBadRequest,
+	CodeCannotFollowSelf:    http.StatusBadRequest,
+	CodeCannotMessageSelf:   http.StatusBadRequest,
+	CodeReplyVideoMismatch:  http.StatusBadRequest,
+	CodeContentRequired:     http.StatusBadRequest,
+	CodeTitleRequired:       http.StatusBadRequest,
+	CodeVideoFileRequired:   http.StatusBadRequest,
+	CodeInvalidID:           http.StatusBadRequest,
+	CodeInvalidFileType:     http.StatusBadRequest,
+	CodeFileTooLarge:        http.StatusBadRequest,
+	CodeGameTitleRequired:   http.StatusBadRequest,
+	CodeGameFileRequired:    http.StatusBadRequest,
+	CodeGamePackageInvalid:  http.StatusBadRequest,
+	CodeCannotBuyOwnProduct: http.StatusBadRequest,
+	CodeInvalidTargetType:   http.StatusBadRequest,
+	CodeReasonRequired:      http.StatusBadRequest,
+	CodeInvalidReviewAction: http.StatusBadRequest,
+
+	CodeUsernameTaken:          http.StatusConflict,
+	CodeInsufficientStock:      http.StatusConflict,
+	CodeInvalidOrderTransition: http.StatusConflict,
+	CodeDuplicateReport:        http.StatusConflict,
+
+	CodeAccessDenied:      http.StatusForbidden,
+	CodeOrderAccessDenied: http.StatusForbidden,
+	CodeAdminRequired:     http.StatusForbidden,
+
+	CodeVideoNotFound:         http.StatusNotFound,
+	CodeCommentNotFound:       http.StatusNotFound,
+	CodeReplyToNotFound:       http.StatusNotFound,
+	CodeLikeNotFound:          http.StatusNotFound,
+	CodeAccountNotFound:       http.StatusNotFound,
+	CodeProductNotFound:       http.StatusNotFound,
+	CodeOrderNotFound:         http.StatusNotFound,
+	CodeReportNotFound:        http.StatusNotFound,
+	CodeTargetAccountNotFound: http.StatusNotFound,
+	CodeReceiverNotFound:      http.StatusNotFound,
+	CodeNotFollowing:          http.StatusNotFound,
+	CodeGameNotFound:          http.StatusNotFound,
+	CodeRecordNotFound:        http.StatusNotFound,
+
+	CodeSystemBusy:      http.StatusTooManyRequests,
+	CodeTooManyAttempts: http.StatusTooManyRequests,
+
+	CodeInternal:          http.StatusInternalServerError,
+	CodeVideoUploadFailed: http.StatusInternalServerError,
+}
+
+// ClassifyHTTPStatus 根据错误类型返回对应的 HTTP 状态码。
+// 未定义错误码的错误一律按 500 处理。
 func ClassifyHTTPStatus(err error) int {
-	switch {
-	case err == nil:
+	if err == nil {
 		return http.StatusOK
-	case errors.Is(err, ErrUnauthorized), errors.Is(err, ErrInvalidToken),
-		errors.Is(err, ErrInvalidCredentials),
-		errors.Is(err, ErrAuthorizationHeaderMissing), errors.Is(err, ErrInvalidAuthorizationFormat):
-		return http.StatusUnauthorized
-	case errors.Is(err, ErrValidation), errors.Is(err, ErrInvalidPassword),
-		errors.Is(err, ErrPasswordTooShort), errors.Is(err, ErrPasswordTooLong),
-		errors.Is(err, ErrUsernameRequired), errors.Is(err, ErrUsernameInvalid),
-		errors.Is(err, ErrNoFieldsToUpdate), errors.Is(err, ErrContentTooLong),
-		errors.Is(err, ErrCannotFollowSelf), errors.Is(err, ErrCannotMessageSelf),
-		errors.Is(err, ErrReplyVideoMismatch),
-		errors.Is(err, ErrContentRequired), errors.Is(err, ErrTitleRequired),
-		errors.Is(err, ErrVideoFileRequired), errors.Is(err, ErrInvalidID),
-		errors.Is(err, ErrInvalidFileType), errors.Is(err, ErrFileTooLarge),
-		errors.Is(err, ErrGameTitleRequired), errors.Is(err, ErrGameFileRequired),
-		errors.Is(err, ErrGamePackageInvalid),
-		errors.Is(err, ErrCannotBuyOwnProduct):
-		return http.StatusBadRequest
-	case errors.Is(err, ErrUsernameTaken), errors.Is(err, ErrInsufficientStock),
-		errors.Is(err, ErrInvalidOrderTransition):
-		return http.StatusConflict
-	case errors.Is(err, ErrOrderAccessDenied), errors.Is(err, ErrAccessDenied):
-		return http.StatusForbidden
-	case errors.Is(err, ErrAdminRequired):
-		return http.StatusForbidden
-	case errors.Is(err, ErrVideoNotFound), errors.Is(err, ErrCommentNotFound),
-		errors.Is(err, ErrReplyToNotFound), errors.Is(err, ErrLikeNotFound),
-		errors.Is(err, ErrAccountNotFound), errors.Is(err, ErrProductNotFound),
-		errors.Is(err, ErrOrderNotFound), errors.Is(err, ErrReportNotFound),
-		errors.Is(err, ErrTargetAccountNotFound), errors.Is(err, ErrReceiverNotFound),
-		errors.Is(err, ErrNotFollowing),
-		errors.Is(err, gorm.ErrRecordNotFound):
-		return http.StatusNotFound
-	case errors.Is(err, ErrSystemBusy), errors.Is(err, ErrTooManyAttempts):
-		return http.StatusTooManyRequests
-	default:
-		return http.StatusInternalServerError
+	}
+	if status, ok := statusByCode[CodeOf(err)]; ok {
+		return status
+	}
+	return http.StatusInternalServerError
+}
+
+// CodeOf 返回错误链里最里层的业务错误码；没有已定义的错误时返回空串。
+func CodeOf(err error) string {
+	var code string
+	walk(err, func(e error) {
+		var biz *Error
+		if errors.As(e, &biz) {
+			code = biz.Code
+		}
+		if errors.Is(e, gorm.ErrRecordNotFound) {
+			code = CodeRecordNotFound
+		}
+	})
+	return code
+}
+
+// walk 沿 Unwrap 链访问每个节点，支持 fmt.Errorf 的多个 %w。
+func walk(err error, visit func(error)) {
+	if err == nil {
+		return
+	}
+	visit(err)
+	switch x := err.(type) {
+	case interface{ Unwrap() error }:
+		walk(x.Unwrap(), visit)
+	case interface{ Unwrap() []error }:
+		for _, child := range x.Unwrap() {
+			walk(child, visit)
+		}
 	}
 }
 
 // ErrorResponse 统一错误响应。
-// 被包装过的业务错误只返回最里层那句已定义的文案：内部上下文（例如 "failed to save video:"）留在日志里。
+// 被包装过的业务错误只返回已定义的文案：内部上下文（例如前缀 "failed to save video:"）
+// 和包在里面的底层原因都留在日志里。唯一例外是“业务文案: 补充说明”这种写给调用方看的后缀说明。
 func ErrorResponse(err error) gin.H {
 	if err == nil {
 		return gin.H{"error": "no error"}
 	}
-	// 从外往里逐层解包，一路记下最里层的那个已识别错误
-	message := err.Error()
-	for inner := err; inner != nil; inner = errors.Unwrap(inner) {
-		if ClassifyHTTPStatus(inner) != http.StatusInternalServerError {
-			message = inner.Error()
-		}
+	code := CodeOf(err)
+	if code == "" {
+		return gin.H{"error": err.Error()}
 	}
-	return gin.H{"error": message}
+	if code == CodeRecordNotFound {
+		return gin.H{"error": err.Error(), "code": code}
+	}
+
+	// 找到最里层那个带该错误码的业务错误；链里一旦出现非业务错误（底层原因），就不外露任何补充说明
+	var biz *Error
+	hasCause := false
+	walk(err, func(e error) {
+		var candidate *Error
+		if errors.As(e, &candidate) && candidate.Code == code {
+			if biz == nil || candidate != biz {
+				biz = candidate
+			}
+			return
+		}
+		if e != err {
+			hasCause = true
+		}
+	})
+	message := biz.Message
+	if detail, ok := strings.CutPrefix(err.Error(), biz.Message+": "); ok && !hasCause {
+		message = biz.Message + ": " + detail
+	}
+	return gin.H{"error": message, "code": code}
 }
 
 // AbortWithError 统一错误处理，直接中止请求并返回错误响应
 func AbortWithError(c *gin.Context, err error) {
-	status := ClassifyHTTPStatus(err)
 	if err == nil {
-		c.AbortWithStatusJSON(status, gin.H{"error": "no error"})
+		c.AbortWithStatusJSON(http.StatusOK, gin.H{"error": "no error"})
 		return
 	}
+	status := ClassifyHTTPStatus(err)
 	if status == http.StatusInternalServerError {
 		logger.Error("apierror", "internal error: %v", err)
-		c.AbortWithStatusJSON(status, gin.H{"error": ErrInternalServer.Error()})
+		c.AbortWithStatusJSON(status, gin.H{
+			"error": ErrInternalServer.Message,
+			"code":  CodeInternal,
+		})
 		return
 	}
 	c.AbortWithStatusJSON(status, ErrorResponse(err))

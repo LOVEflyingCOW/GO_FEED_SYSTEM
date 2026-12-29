@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"feedsystem_video_go/internal/apierror"
@@ -25,16 +24,15 @@ func NewHandler(service *Service) *Handler {
 
 type streamRequest struct {
 	ConversationID string `json:"conversation_id"`
-	Question       string `json:"question"`
-	Limit          int    `json:"limit"`
+	Question       string `json:"question" binding:"required,max=4000"`
+	Limit          int    `json:"limit" binding:"gte=0"`
 }
 
 // Stream 通过 SSE 依次推送 meta / intent / cards / delta / done。
 // 鉴权、参数校验与限流类检查必须在写响应头之前完成。
 func (h *Handler) Stream(c *gin.Context) {
 	var req streamRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	if !middleware.BindJSON(c, &req) {
 		return
 	}
 	if strings.TrimSpace(req.Question) == "" {
@@ -89,8 +87,7 @@ func (h *Handler) ListConversations(c *gin.Context) {
 		apierror.AbortWithError(c, apierror.ErrUnauthorized)
 		return
 	}
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, limit := middleware.PageParams(c, 20, 100)
 
 	repo := h.service.convs
 	if repo == nil {
@@ -125,9 +122,8 @@ func (h *Handler) ListMessages(c *gin.Context) {
 		return
 	}
 
-	convID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	convID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
@@ -138,13 +134,13 @@ func (h *Handler) ListMessages(c *gin.Context) {
 	}
 
 	// 确认会话归属
-	if _, err := repo.GetConversation(c.Request.Context(), accountID, uint(convID)); err != nil {
+	if _, err := repo.GetConversation(c.Request.Context(), accountID, convID); err != nil {
 		apierror.AbortWithError(c, err)
 		return
 	}
 
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	msgs, err := repo.ListMessages(c.Request.Context(), uint(convID), 0, limit)
+	limit := middleware.IntQuery(c, "limit", 50)
+	msgs, err := repo.ListMessages(c.Request.Context(), convID, 0, limit)
 	if err != nil {
 		apierror.AbortWithError(c, apierror.ErrInternalServer)
 		return
@@ -171,9 +167,8 @@ func (h *Handler) DeleteConversation(c *gin.Context) {
 		return
 	}
 
-	convID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		apierror.AbortWithError(c, apierror.ErrValidation)
+	convID, ok := middleware.IDParam(c, "id")
+	if !ok {
 		return
 	}
 
@@ -183,7 +178,7 @@ func (h *Handler) DeleteConversation(c *gin.Context) {
 		return
 	}
 
-	if err := repo.DeleteConversation(c.Request.Context(), accountID, uint(convID)); err != nil {
+	if err := repo.DeleteConversation(c.Request.Context(), accountID, convID); err != nil {
 		apierror.AbortWithError(c, gorm.ErrRecordNotFound)
 		return
 	}

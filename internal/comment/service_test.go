@@ -580,3 +580,12 @@ func TestExtractMentions(t *testing.T) {
 	result = extractMentions("plain text")
 	assert.Equal(t, "", result)
 }
+
+// 键集翻页方法在评论模块的测试里用不到，给出空实现以满足接口。
+func (m *mockVideoRepo) FindLatestBefore(ctx context.Context, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*video.Video, error) {
+	return nil, nil
+}
+
+func (m *mockVideoRepo) FindByAccountIDsBefore(ctx context.Context, accountIDs []uint, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*video.Video, error) {
+	return nil, nil
+}

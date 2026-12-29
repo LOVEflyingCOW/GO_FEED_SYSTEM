@@ -2,7 +2,6 @@ package router
 
 import (
 	"context"
-	"strconv"
 	"time"
 
 	"feedsystem_video_go/internal/account"
@@ -10,6 +9,7 @@ import (
 	"feedsystem_video_go/internal/aicreate"
 	"feedsystem_video_go/internal/aimetrics"
 	"feedsystem_video_go/internal/aiprofile"
+	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/comment"
 	"feedsystem_video_go/internal/feed"
 	"feedsystem_video_go/internal/game"
@@ -366,12 +366,11 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 					})
 				})
 				aiAdmin.GET("/experiment/variant", func(c *gin.Context) {
-					accountID, err := strconv.ParseUint(c.Query("account_id"), 10, 64)
-					if err != nil || accountID == 0 {
-						c.JSON(400, gin.H{"error": "account_id 非法"})
+					accountID, ok := middleware.IDQuery(c, "account_id")
+					if !ok {
 						return
 					}
-					variant := r.experimentAdmin.ExperimentVariant(uint(accountID))
+					variant := r.experimentAdmin.ExperimentVariant(accountID)
 					c.JSON(200, gin.H{"account_id": accountID, "variant": variant})
 				})
 			}
@@ -381,10 +380,9 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 				})
 				aiAdmin.POST("/rerank", func(c *gin.Context) {
 					var req struct {
-						Enabled *bool `json:"enabled"`
+						Enabled *bool `json:"enabled" binding:"required"`
 					}
-					if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
-						c.JSON(400, gin.H{"error": "enabled 必填"})
+					if !middleware.BindJSON(c, &req) {
 						return
 					}
 					r.rerankAdmin.SetRerankEnabled(*req.Enabled)
@@ -395,33 +393,37 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 				aiAdmin.GET("/dimensions", func(c *gin.Context) {
 					stats, err := r.dimensionAdmin.Stats(c.Request.Context())
 					if err != nil {
-						c.JSON(500, gin.H{"error": err.Error()})
+						apierror.AbortWithError(c, err)
 						return
 					}
 					c.JSON(200, gin.H{"sizes": stats})
 				})
 				aiAdmin.POST("/dimensions/rebuild", func(c *gin.Context) {
 					var req struct {
-						Limit int `json:"limit"`
+						Limit int `json:"limit" binding:"gte=0"`
 					}
-					_ = c.ShouldBindJSON(&req)
+					if !middleware.BindJSON(c, &req) {
+						return
+					}
 					count, err := r.dimensionAdmin.Rebuild(c.Request.Context(), req.Limit)
 					if err != nil {
-						c.JSON(500, gin.H{"error": err.Error()})
+						apierror.AbortWithError(c, err)
 						return
 					}
 					c.JSON(200, gin.H{"indexed": count})
 				})
 				aiAdmin.POST("/dimensions/trim", func(c *gin.Context) {
 					var req struct {
-						Keep int `json:"keep"`
+						Keep int `json:"keep" binding:"gte=0"`
 					}
-					_ = c.ShouldBindJSON(&req)
+					if !middleware.BindJSON(c, &req) {
+						return
+					}
 					if req.Keep <= 0 {
 						req.Keep = 500
 					}
 					if err := r.dimensionAdmin.Trim(c.Request.Context(), req.Keep); err != nil {
-						c.JSON(500, gin.H{"error": err.Error()})
+						apierror.AbortWithError(c, err)
 						return
 					}
 					c.JSON(200, gin.H{"keep": req.Keep})
@@ -431,7 +433,7 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 				aiAdmin.GET("/embeddings/health", func(c *gin.Context) {
 					health, err := r.embeddingAdmin.Health(c.Request.Context())
 					if err != nil {
-						c.JSON(500, gin.H{"error": err.Error()})
+						apierror.AbortWithError(c, err)
 						return
 					}
 					c.JSON(200, health)
@@ -439,7 +441,7 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 				aiAdmin.GET("/embeddings/stats", func(c *gin.Context) {
 					stats, err := r.embeddingAdmin.Stats(c.Request.Context())
 					if err != nil {
-						c.JSON(500, gin.H{"error": err.Error()})
+						apierror.AbortWithError(c, err)
 						return
 					}
 					c.JSON(200, stats)
@@ -447,16 +449,16 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 				aiAdmin.POST("/embeddings/reload", func(c *gin.Context) {
 					count, err := r.embeddingAdmin.Reload(c.Request.Context())
 					if err != nil {
-						c.JSON(500, gin.H{"error": err.Error()})
+						apierror.AbortWithError(c, err)
 						return
 					}
 					c.JSON(200, gin.H{"loaded": count})
 				})
 				aiAdmin.POST("/embeddings/rebuild", func(c *gin.Context) {
-					limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
+					limit := middleware.IntQuery(c, "limit", 100)
 					result, err := r.embeddingAdmin.Rebuild(c.Request.Context(), limit)
 					if err != nil {
-						c.JSON(500, gin.H{"error": err.Error()})
+						apierror.AbortWithError(c, err)
 						return
 					}
 					c.JSON(200, result)
@@ -468,10 +470,10 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 					c.JSON(200, gin.H{"queue": "ai_analyze_dlq", "depth": depth})
 				})
 				aiAdmin.POST("/analyze/dlq/replay", func(c *gin.Context) {
-					count, _ := strconv.Atoi(c.DefaultQuery("count", "1"))
+					count := middleware.IntQuery(c, "count", 1)
 					replayed, err := r.analyzeMQ.ReplayDeadLetter(count)
 					if err != nil {
-						c.JSON(500, gin.H{"error": err.Error()})
+						apierror.AbortWithError(c, err)
 						return
 					}
 					c.JSON(200, gin.H{"replayed": replayed, "count_param": count})

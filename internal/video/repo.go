@@ -2,6 +2,7 @@ package video
 
 import (
 	"context"
+	"time"
 
 	"feedsystem_video_go/internal/message"
 
@@ -21,7 +22,9 @@ type VideoRepo interface {
 	IncreaseCommentCount(ctx context.Context, videoID uint) error
 	DecreaseCommentCount(ctx context.Context, videoID uint) error
 	FindLatest(ctx context.Context, limit, offset int) ([]*Video, error)
+	FindLatestBefore(ctx context.Context, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*Video, error)
 	FindByAccountIDs(ctx context.Context, accountIDs []uint, limit, offset int) ([]*Video, error)
+	FindByAccountIDsBefore(ctx context.Context, accountIDs []uint, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*Video, error)
 	FindByTag(ctx context.Context, tag string, limit, offset int) ([]*Video, error)
 	Search(ctx context.Context, keyword string, limit, offset int) ([]*Video, error)
 	FindByIDs(ctx context.Context, ids []uint) ([]*Video, error)
@@ -61,7 +64,7 @@ func (vr *VideoRepository) FindByAccountID(ctx context.Context, accountID uint, 
 	}
 
 	err = vr.db.WithContext(ctx).Where("author_id = ?", accountID).
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
 		Offset(offset).
 		Limit(limit).
 		Find(&videos).Error
@@ -136,13 +139,41 @@ func (vr *VideoRepository) FindLatest(ctx context.Context, limit, offset int) ([
 	return videos, err
 }
 
+// FindLatestBefore 是 FindLatest 的键集翻页：只取严格早于 (beforeCreatedAt, beforeID) 的视频。
+func (vr *VideoRepository) FindLatestBefore(ctx context.Context, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*Video, error) {
+	var videos []*Video
+	err := vr.db.WithContext(ctx).
+		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
+		Where("(created_at < ? OR (created_at = ? AND id < ?))", beforeCreatedAt, beforeCreatedAt, beforeID).
+		Order("created_at DESC, id DESC").
+		Limit(limit).
+		Find(&videos).Error
+	return videos, err
+}
+
+// FindByAccountIDsBefore 是 FindByAccountIDs 的键集翻页。
+func (vr *VideoRepository) FindByAccountIDsBefore(ctx context.Context, accountIDs []uint, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*Video, error) {
+	var videos []*Video
+	if len(accountIDs) == 0 {
+		return videos, nil
+	}
+	err := vr.db.WithContext(ctx).
+		Where("author_id IN ?", accountIDs).
+		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
+		Where("(created_at < ? OR (created_at = ? AND id < ?))", beforeCreatedAt, beforeCreatedAt, beforeID).
+		Order("created_at DESC, id DESC").
+		Limit(limit).
+		Find(&videos).Error
+	return videos, err
+}
+
 // FindByAccountIDs 批量查询多个用户的视频
 func (vr *VideoRepository) FindByAccountIDs(ctx context.Context, accountIDs []uint, limit, offset int) ([]*Video, error) {
 	var videos []*Video
 	err := vr.db.WithContext(ctx).
 		Where("author_id IN ?", accountIDs).
 		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
 		Offset(offset).
 		Limit(limit).
 		Find(&videos).Error
@@ -159,7 +190,7 @@ func (vr *VideoRepository) FindByTag(ctx context.Context, tag string, limit, off
 			"%,"+tag+",%", // 标签在中间
 			"%,"+tag).     // 标签在结尾
 		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
 		Offset(offset).
 		Limit(limit).
 		Find(&videos).Error
@@ -175,7 +206,7 @@ func (vr *VideoRepository) Search(ctx context.Context, keyword string, limit, of
 			"%"+keyword+"%",
 			"%"+keyword+"%").
 		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
 		Offset(offset).
 		Limit(limit).
 		Find(&videos).Error
@@ -193,4 +224,24 @@ func (vr *VideoRepository) FindByIDs(ctx context.Context, ids []uint) ([]*Video,
 		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
 		Find(&videos).Error
 	return videos, err
+}
+
+// CountPublicByAuthor 统计用户公开视频的数量。
+func (vr *VideoRepository) CountPublicByAuthor(ctx context.Context, authorID uint) (int64, error) {
+	var count int64
+	err := vr.db.WithContext(ctx).Model(&Video{}).
+		Where("author_id = ?", authorID).
+		Where("(visibility = ? OR visibility IS NULL OR visibility = '')", VisibilityPublic).
+		Count(&count).Error
+	return count, err
+}
+
+// CountLikesReceived 统计用户的视频一共收到的点赞数。
+func (vr *VideoRepository) CountLikesReceived(ctx context.Context, authorID uint) (int64, error) {
+	var count int64
+	err := vr.db.WithContext(ctx).Table("likes").
+		Joins("JOIN videos ON videos.id = likes.video_id").
+		Where("videos.author_id = ?", authorID).
+		Count(&count).Error
+	return count, err
 }

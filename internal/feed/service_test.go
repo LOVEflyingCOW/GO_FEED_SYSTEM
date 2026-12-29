@@ -283,9 +283,10 @@ func (m *mockLikeRepo) FindByAccountID(ctx context.Context, accountID uint, curs
 
 // mockSocialRepo
 type mockSocialRepo struct {
-	mu        sync.RWMutex
-	follows   map[string]bool
-	following map[uint][]uint
+	mu          sync.RWMutex
+	follows     map[string]bool
+	following   map[uint][]uint
+	filterCalls int
 }
 
 func newMockSocialRepoForFeed() *mockSocialRepo {
@@ -496,4 +497,24 @@ func TestEncodeDecodeFeedItems(t *testing.T) {
 	err = decodeFeedItems(encoded, &decoded)
 	assert.NoError(t, err)
 	assert.Len(t, decoded, 1)
+}
+
+// 键集翻页由 latest_pagination_test.go 里专门的仓库实现覆盖；这个 mock 只满足接口。
+func (m *mockVideoRepo) FindLatestBefore(ctx context.Context, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*video.Video, error) {
+	return nil, nil
+}
+
+func (m *mockVideoRepo) FindByAccountIDsBefore(ctx context.Context, accountIDs []uint, limit int, beforeCreatedAt time.Time, beforeID uint) ([]*video.Video, error) {
+	return nil, nil
+}
+
+func (m *mockSocialRepo) FilterFollowing(ctx context.Context, accountID uint, targetIDs []uint) (map[uint]bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	m.filterCalls++
+	result := make(map[uint]bool)
+	for _, id := range m.following[accountID] {
+		result[id] = true
+	}
+	return result, nil
 }
