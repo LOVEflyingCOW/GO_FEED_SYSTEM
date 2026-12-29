@@ -30,11 +30,37 @@ type LikePublisher interface {
 type LikeService struct {
 	likeRepository  LikeRepo
 	videoRepository video.VideoRepo
-	cache           *redis.Client
+	cache           LikeCache
 	publisher       LikePublisher
 }
 
+// LikeCache 是点赞服务用到的缓存能力；*redis.Client 实现它，测试里用内存实现。
+type LikeCache interface {
+	Key(format string, args ...interface{}) string
+	Lock(ctx context.Context, key, value string, ttl time.Duration, retries int) (bool, error)
+	Unlock(ctx context.Context, key, value string) error
+	TryLock(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+	Get(ctx context.Context, key string) (string, error)
+	Incr(ctx context.Context, key string) error
+	Decr(ctx context.Context, key string) error
+	Expire(ctx context.Context, key string, ttl time.Duration) error
+}
+
 func NewLikeService(likeRepository LikeRepo, videoRepository video.VideoRepo, cache *redis.Client) *LikeService {
+	// nil 的 *redis.Client 不能直接放进接口字段：接口会变成“非 nil 的壳包着 nil 指针”
+	var c LikeCache
+	if cache != nil {
+		c = cache
+	}
+	return newLikeService(likeRepository, videoRepository, c)
+}
+
+// NewLikeServiceWithCache 用任意缓存实现构建服务，供测试或替换存储时使用。
+func NewLikeServiceWithCache(likeRepository LikeRepo, videoRepository video.VideoRepo, cache LikeCache) *LikeService {
+	return newLikeService(likeRepository, videoRepository, cache)
+}
+
+func newLikeService(likeRepository LikeRepo, videoRepository video.VideoRepo, cache LikeCache) *LikeService {
 	return &LikeService{
 		likeRepository:  likeRepository,
 		videoRepository: videoRepository,

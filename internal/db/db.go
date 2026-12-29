@@ -15,7 +15,8 @@ func NewDB(cfg config.DatabaseConfig) (*gorm.DB, error) {
 		cfg.User, cfg.Password, cfg.Host, cfg.Port, cfg.DBName)
 
 	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
-		Logger: newGormLogger(),
+		Logger:         newGormLogger(),
+		TranslateError: true, // 唯一索引等错误翻译成 gorm 哨兵错误，业务代码不用认各数据库的错误码
 	})
 	if err != nil {
 		return nil, err

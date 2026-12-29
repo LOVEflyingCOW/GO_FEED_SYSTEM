@@ -40,6 +40,7 @@ const (
 	CodeContentTooLong      = "CONTENT_TOO_LONG"
 	CodeTooManyAttempts     = "TOO_MANY_ATTEMPTS"
 	CodeServiceUnavailable  = "SERVICE_UNAVAILABLE"
+	CodeRequestBodyTooLarge = "REQUEST_BODY_TOO_LARGE"
 
 	CodeCannotFollowSelf      = "CANNOT_FOLLOW_SELF"
 	CodeTargetAccountNotFound = "TARGET_ACCOUNT_NOT_FOUND"
@@ -145,6 +146,8 @@ var (
 	ErrTooManyAttempts    = newErr(CodeTooManyAttempts, "too many attempts, please retry later")
 	// 依赖暂时不可用（如校验 token 的存储连不上）：返回 503 让客户端稍后重试，而不是当成登录失效
 	ErrServiceUnavailable = newErr(CodeServiceUnavailable, "service temporarily unavailable, please retry")
+	// 请求体超过路由上限（默认 1MB）：413 让客户端知道是体积问题，而不是字段格式
+	ErrRequestBodyTooLarge = newErr(CodeRequestBodyTooLarge, "request body too large")
 )
 
 // 社交与私信相关错误
@@ -270,7 +273,8 @@ var statusByCode = map[string]int{
 	CodeSystemBusy:      http.StatusTooManyRequests,
 	CodeTooManyAttempts: http.StatusTooManyRequests,
 
-	CodeServiceUnavailable: http.StatusServiceUnavailable,
+	CodeServiceUnavailable:  http.StatusServiceUnavailable,
+	CodeRequestBodyTooLarge: http.StatusRequestEntityTooLarge,
 
 	CodeInternal:          http.StatusInternalServerError,
 	CodeVideoUploadFailed: http.StatusInternalServerError,

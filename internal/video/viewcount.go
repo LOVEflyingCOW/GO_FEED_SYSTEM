@@ -32,9 +32,11 @@ type redisViewDeduper struct {
 }
 
 // NewRedisViewDeduper 用 Redis 做播放去重；cache 为 nil 时退化为不去重。
+// NewRedisViewDeduper 用 Redis 记录看过的观众，多实例之间共用；没有 Redis 时退化为进程内去重，
+// 单个实例内仍然不会把同一观众的重复观看算成多次。
 func NewRedisViewDeduper(cache *redis.Client) ViewDeduper {
 	if cache == nil {
-		return noopViewDeduper{}
+		return newMemoryViewDeduper()
 	}
 	return &redisViewDeduper{cache: cache}
 }
@@ -47,13 +49,6 @@ func (d *redisViewDeduper) FirstSeen(ctx context.Context, key string, window tim
 		return true, err
 	}
 	return first, nil
-}
-
-// noopViewDeducer 不去重，每次播放都计数。
-type noopViewDeduper struct{}
-
-func (noopViewDeduper) FirstSeen(context.Context, string, time.Duration) (bool, error) {
-	return true, nil
 }
 
 const memoryViewDeduperMaxEntries = 100000

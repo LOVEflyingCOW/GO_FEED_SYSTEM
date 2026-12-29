@@ -18,10 +18,10 @@ import (
 	"feedsystem_video_go/internal/apierror"
 	"feedsystem_video_go/internal/auth"
 	"feedsystem_video_go/internal/middleware/redis"
+	"feedsystem_video_go/internal/pkg/dbutil"
 	"feedsystem_video_go/internal/pkg/filecheck"
 	"feedsystem_video_go/internal/pkg/logger"
 
-	"github.com/go-sql-driver/mysql"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
@@ -74,10 +74,9 @@ func ValidatePassword(password string) error {
 	return nil
 }
 
-// isDuplicateKey 判断数据库错误是否为唯一索引冲突（MySQL 1062）
+// isDuplicateKey 判断数据库错误是否为唯一索引冲突
 func isDuplicateKey(err error) bool {
-	var mysqlErr *mysql.MySQLError
-	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1062
+	return dbutil.IsDuplicateKey(err)
 }
 
 // cacheTimeout 是单次缓存操作的上限：缓存慢不能拖住整个请求。

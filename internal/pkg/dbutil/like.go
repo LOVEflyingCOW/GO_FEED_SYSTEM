@@ -1,6 +1,12 @@
 package dbutil
 
-import "strings"
+import (
+	"errors"
+	"strings"
+
+	"github.com/go-sql-driver/mysql"
+	"gorm.io/gorm"
+)
 
 // EscapeClause 是 LIKE 语句里跟在模式后面的 ESCAPE 子句。选 "=" 做转义符是因为它在 MySQL 和 SQLite 里
 // 都不需要再写一层反斜杠，同一段 SQL 文本在两边都能直接用。
@@ -24,4 +30,20 @@ func ContainsPattern(keyword string) string {
 // 所以多个 LIKE 用 OR 连起来时每一个都要单独带 ESCAPE。
 func LikeExpr(column string) string {
 	return column + " LIKE ? " + EscapeClause
+}
+
+// IsDuplicateKey 判断数据库错误是否为唯一索引冲突。
+// GORM 开启 TranslateError 后各方言都会翻译成 gorm.ErrDuplicatedKey；没有翻译时再按 MySQL 1062 和 SQLite 的文案识别。
+func IsDuplicateKey(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
+		return true
+	}
+	return strings.Contains(err.Error(), "UNIQUE constraint failed")
 }

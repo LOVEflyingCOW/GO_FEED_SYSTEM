@@ -70,6 +70,10 @@ func PageParams(c *gin.Context, defaultLimit, maxLimit int) (page, limit int) {
 // 校验规则来自结构体上的 binding 标签，错误文案用 JSON 字段名指出第一个不合法的字段。
 func BindJSON(c *gin.Context, obj interface{}) bool {
 	if err := c.ShouldBindJSON(obj); err != nil {
+		if IsBodyTooLarge(err) {
+			apierror.AbortWithError(c, apierror.ErrRequestBodyTooLarge)
+			return false
+		}
 		apierror.AbortWithError(c, apierror.Validation(describeBinding(err, jsonNames(obj))))
 		return false
 	}
@@ -99,9 +103,6 @@ func jsonNames(obj interface{}) map[string]string {
 
 // describeBinding 把请求体解析错误翻译成给调用方看的文案。
 func describeBinding(err error, jsonNames map[string]string) string {
-	if IsBodyTooLarge(err) {
-		return "request body too large"
-	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return "request body is required"
 	}

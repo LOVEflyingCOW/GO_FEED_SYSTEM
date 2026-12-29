@@ -32,7 +32,8 @@ func NewTestDB(dsn ...string) *TestDB {
 	}
 
 	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
+		Logger:         logger.Default.LogMode(logger.Silent),
+		TranslateError: true, // 与线上一致：唯一索引冲突翻译成 gorm.ErrDuplicatedKey
 	})
 	if err != nil {
 		panic("failed to open sqlite test db: " + err.Error())

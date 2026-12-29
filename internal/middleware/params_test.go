@@ -133,10 +133,10 @@ func TestBindJSON(t *testing.T) {
 		})
 	}
 
-	// 超过请求体上限时提示“请求体过大”，而不是笼统的格式错误
+	// 超过请求体上限时返回 413 和专门的错误码，而不是笼统的 400 格式错误
 	big := `{"username":"` + strings.Repeat("a", 3000) + `","password":"password123"}`
 	w := do(r, http.MethodPost, "/bind", big)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "request body too large") {
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "REQUEST_BODY_TOO_LARGE") {
 		t.Fatalf("oversized body: status = %d body = %s", w.Code, w.Body.String())
 	}
 }

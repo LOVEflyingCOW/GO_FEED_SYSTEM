@@ -63,8 +63,7 @@ func RequireAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		_, exists := c.Get("accountID")
 		if !exists {
-			c.JSON(apierror.ClassifyHTTPStatus(apierror.ErrUnauthorized), gin.H{"error": apierror.ErrUnauthorized.Error()})
-			c.Abort()
+			apierror.AbortWithError(c, apierror.ErrUnauthorized)
 			return
 		}
 		c.Next()
@@ -75,14 +74,12 @@ func RequireAdmin() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		_, exists := c.Get("accountID")
 		if !exists {
-			c.JSON(apierror.ClassifyHTTPStatus(apierror.ErrUnauthorized), gin.H{"error": apierror.ErrUnauthorized.Error()})
-			c.Abort()
+			apierror.AbortWithError(c, apierror.ErrUnauthorized)
 			return
 		}
 		role, _ := c.Get("role")
 		if role != "admin" {
-			c.JSON(apierror.ClassifyHTTPStatus(apierror.ErrAdminRequired), gin.H{"error": apierror.ErrAdminRequired.Error()})
-			c.Abort()
+			apierror.AbortWithError(c, apierror.ErrAdminRequired)
 			return
 		}
 		c.Next()

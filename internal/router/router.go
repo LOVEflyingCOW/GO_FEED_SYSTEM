@@ -240,9 +240,11 @@ func (r *Router) RegisterRoutes(engine *gin.Engine) {
 		commentDelete.DELETE("/:comment_id", r.commentHandler.DeleteComment)
 	}
 
+	// 前端请求的是 /feed（不带斜杠）：gin 对 /feed 只注册 "/" 会返回 301 跳转，两个路径都直接注册
+	api.GET("/feed", r.feedHandler.GetFeed)
+	api.GET("/feed/", r.feedHandler.GetFeed)
 	feed := api.Group("/feed")
 	{
-		feed.GET("/", r.feedHandler.GetFeed)
 		feed.GET("/hot", r.feedHandler.GetHotFeed)
 		feed.GET("/tag/:tag", r.feedHandler.GetTagFeed)
 		feed.GET("/search", r.feedHandler.SearchFeed)

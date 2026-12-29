@@ -240,6 +240,11 @@ func (gs *GameService) SubmitScore(ctx context.Context, gameID, accountID uint, 
 		return nil, err
 	}
 
+	// 排行榜存在 Redis 有序集合里；没有 Redis 时明确告诉客户端不可用，而不是空指针崩溃
+	if gs.redisClient == nil {
+		return nil, apierror.ErrServiceUnavailable
+	}
+
 	member := strconv.FormatUint(uint64(accountID), 10)
 	key := gs.redisClient.Key("games:leaderboard:%d", gameID)
 
@@ -268,6 +273,10 @@ func (gs *GameService) GetLeaderboard(ctx context.Context, gameID uint, limit in
 			return nil, apierror.ErrGameNotFound
 		}
 		return nil, err
+	}
+
+	if gs.redisClient == nil {
+		return []LeaderboardEntry{}, nil
 	}
 
 	key := gs.redisClient.Key("games:leaderboard:%d", gameID)
